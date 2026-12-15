@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,12 +14,15 @@ authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
 base64 = "0.22"
+laravel-rust = { version = "0.3", default-features = false }
 laravel-rust-json-schema-core = "0.1"
+laravel-rust-openapi-builder = "0.1"
 laravel-rust-uri-core = "0.1"
 regex = "1"
 # 1.0.157 is the first version without RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 thiserror = "2"
+tracing = "0.1"
 yaml-rust2 = "0.13"
 
 [workspace.lints.rust]

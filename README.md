@@ -56,12 +56,12 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-openapi-validator/b
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-openapi-validator` | none | — | — | 1.99 |
+| `laravel-rust-openapi-validator` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
 | `laravel-rust-openapi-validator-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-14 tests · 137 PHP fixtures (counted by `kit readme`)
+18 tests · 137 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

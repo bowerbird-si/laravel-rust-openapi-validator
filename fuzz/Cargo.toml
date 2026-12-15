@@ -1,0 +1,40 @@
+[package]
+name = "laravel-rust-openapi-validator-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+laravel-rust-openapi-validator-core = { path = "../crates/laravel-rust-openapi-validator-core" }
+
+[[bin]]
+name = "fuzz_yaml_document"
+path = "fuzz_targets/fuzz_yaml_document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_request_validation"
+path = "fuzz_targets/fuzz_request_validation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_multipart_body"
+path = "fuzz_targets/fuzz_multipart_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_query_string"
+path = "fuzz_targets/fuzz_query_string.rs"
+test = false
+doc = false
+bench = false

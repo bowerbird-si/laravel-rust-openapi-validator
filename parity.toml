@@ -91,6 +91,7 @@ core = true
 tests = [
   "crates/laravel-rust-openapi-validator-core/tests/security.rs::rejects_remote_http_and_https_refs",
   "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator/tests/laravel.rs::validates_against_laravel_rust_openapi_builder_document",
 ]
 
 [[ability]]
@@ -659,6 +660,8 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator/tests/laravel.rs::middleware_validates_requests_and_responses_end_to_end",
+  "crates/laravel-rust-openapi-validator/tests/laravel.rs::middleware_enforces_body_size_cap_with_413",
   "conformance/fixtures/bodies-and-responses.json#middleware-valid-roundtrip",
   "conformance/fixtures/bodies-and-responses.json#middleware-invalid-request-wrapped",
   "conformance/fixtures/bodies-and-responses.json#middleware-invalid-response-wrapped",

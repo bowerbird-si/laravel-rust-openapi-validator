@@ -1,0 +1,6 @@
+--FUZZBOUND
+Content-Disposition: form-data; name="file"
+Content-Type: text/plain
+
+hello
+--FUZZBOUND--

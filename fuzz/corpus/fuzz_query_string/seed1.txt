@@ -1,0 +1,1 @@
+filter[minPrice]=50&tags[]=a&tags[]=b&active=true
