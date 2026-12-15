@@ -399,7 +399,7 @@ id = "security.unsupported_schemes"
 upstream = "SecurityValidator fallback for non-basic/bearer HTTP schemes (e.g. digest) and unsupported scheme types (oauth2, openIdConnect) in OR security arrays"
 status = "diverged"
 core = false
-reason = "Security-first fail-closed divergence: unsupported HTTP schemes (such as digest), unsupported apiKey.in values, and unsupported security scheme types (oauth2, openIdConnect) return InvalidSchema instead of accepting any Authorization header or silently falling through to an anonymous {} branch."
+reason = "Security-first fail-closed design: this package validates HTTP basic and bearer schemes and apiKey in header/query/cookie, and returns InvalidSchema for unsupported HTTP schemes (such as digest), unsupported apiKey.in values, and unsupported scheme types (oauth2, openIdConnect)."
 tests = [
   "crates/laravel-rust-openapi-validator-core/tests/security.rs::fails_closed_on_unsupported_security_schemes",
 ]

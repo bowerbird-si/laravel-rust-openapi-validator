@@ -13,14 +13,14 @@ Add the adapter crate to `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-openapi-validator = { git = "https://github.com/bowerbird-si/laravel-rust-openapi-validator" }
+laravel-rust-openapi-validator = "0.1"
 ```
 
 If you do not need Laravel middleware or test helpers, depend on the framework-free core crate instead:
 
 ```toml
 [dependencies]
-laravel-rust-openapi-validator-core = { git = "https://github.com/bowerbird-si/laravel-rust-openapi-validator" }
+laravel-rust-openapi-validator-core = "0.1"
 ```
 
 ## Quick start

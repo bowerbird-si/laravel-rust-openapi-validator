@@ -6,6 +6,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
 - Framework-free `laravel-rust-openapi-validator-core` crate porting `league/openapi-psr7-validator` 0.24:
@@ -23,4 +25,4 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Changed
 
-- Documented security-first differences from PHP `league/openapi-psr7-validator` 0.24: no Slim adapter, fail-closed handling of unsupported security schemes (`digest`, `oauth2`, `openIdConnect`), strict RFC 3339 calendar-date validation, linear-time regexes without lookaround/backreferences, and local-only `$ref` resolution.
+- Security-first behaviour for v0.1.0: native Laravel async middleware and framework-free `ValidationMiddleware` (no Slim adapter), fail-closed handling of unsupported security schemes (`digest`, `oauth2`, `openIdConnect`), strict RFC 3339 calendar-date validation, linear-time regexes without lookaround/backreferences, and local-only `$ref` resolution.

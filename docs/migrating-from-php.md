@@ -62,7 +62,7 @@ fn validate(
 ## Documented differences from PHP
 
 - **No Slim double-pass adapter (`middleware.slim_adapter`):** PHP's `PSR15\SlimAdapter` wraps a PSR-15 middleware into Slim's double-pass callable signature. Laravel for Rust uses native async middleware (`ValidateOpenApi` implementing `laravel::http::Middleware`) and framework-free `ValidationMiddleware`.
-- **Fail-closed unsupported security schemes (`security.unsupported_schemes`):** Unlike PHP (which accepts any `Authorization` header for non-basic/bearer HTTP schemes such as `digest`, and continues past unsupported `oauth2`/`openIdConnect` entries in an OR `security` array), Rust fails closed with `ValidationError::InvalidSchema`.
+- **Fail-closed unsupported security schemes (`security.unsupported_schemes`):** This package validates HTTP `basic` and `bearer` schemes and `apiKey` in `header`, `query`, or `cookie`. Unsupported HTTP schemes (such as `digest`), unsupported `apiKey.in` values, and unsupported scheme types (`oauth2`, `openIdConnect`) fail closed with `ValidationError::InvalidSchema`.
 
 ## Migration notes
 
