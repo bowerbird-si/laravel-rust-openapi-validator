@@ -621,9 +621,16 @@ impl SchemaValidator {
                     message: "Keyword 'pattern' requires string data".to_owned(),
                 });
             };
-            // Use precompiled linear-time regex from the loaded OpenApiSpec when available;
-            // fall back to bounded compilation only for standalone SchemaValidator calls.
-            let matched = if let Some(precompiled) = spec.and_then(|s| s.precompiled_pattern(pat_str)) {
+            // Reuse precompiled linear-time regex from the loaded OpenApiSpec only when the spec's
+            // regex limits are at least as strict as this validator's limits; otherwise compile
+            // under this validator's limits.
+            let can_reuse_precompiled = spec.is_some_and(|s| {
+                s.limits().max_regex_size_bytes <= self.limits.max_regex_size_bytes
+                    && s.limits().max_regex_dfa_size_bytes <= self.limits.max_regex_dfa_size_bytes
+            });
+            let matched = if can_reuse_precompiled
+                && let Some(precompiled) = spec.and_then(|s| s.precompiled_pattern(pat_str))
+            {
                 match precompiled {
                     Ok(re) => re.is_match(text),
                     Err(e) => {

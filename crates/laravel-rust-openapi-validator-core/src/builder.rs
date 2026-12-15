@@ -417,13 +417,15 @@ impl ValidatorBuilder {
             })
             .unwrap_or_default();
         let descriptor = format!(
-            "{kind_tag}|{}|{}|{}|{}|{}|{}|{ref_root}",
+            "{kind_tag}|{}|{}|{}|{}|{}|{}|{}|{}|{ref_root}",
             self.limits.max_document_bytes,
             self.limits.max_document_nodes,
             self.limits.max_yaml_alias_expansions,
             self.limits.max_ref_depth,
             self.limits.max_ref_files,
             self.limits.max_json_depth,
+            self.limits.max_regex_size_bytes,
+            self.limits.max_regex_dfa_size_bytes,
         );
         fnv1a_64(descriptor.as_bytes())
     }

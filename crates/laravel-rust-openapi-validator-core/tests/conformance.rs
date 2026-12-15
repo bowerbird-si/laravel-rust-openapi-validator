@@ -231,26 +231,27 @@ fn assert_address_matches(case_id: &str, err: &ValidationError, expected_addr: &
                 }
             }
             _ => {
-                if let Some(addr) = err.address() {
-                    let op = addr.operation();
-                    assert_eq!(op.path(), exp_path, "[{case_id}] address path");
-                    if let Some(exp_method) = expected_addr.get("method").and_then(Value::as_str) {
-                        assert_eq!(op.method(), exp_method, "[{case_id}] address method");
-                    }
-                    if let Some(exp_code) = expected_addr.get("response_code").and_then(Value::as_u64) {
-                        match addr {
-                            ValidationAddress::Response(r) => {
-                                assert_eq!(r.response_code() as u64, exp_code, "[{case_id}] response code");
-                            }
-                            ValidationAddress::CallbackResponse(cr) => {
-                                assert_eq!(
-                                    cr.response_code() as u64,
-                                    exp_code,
-                                    "[{case_id}] cb response code"
-                                );
-                            }
-                            other => panic!("[{case_id}] expected response address, got {other:?}"),
+                let addr = err.address().unwrap_or_else(|| {
+                    panic!("[{case_id}] expected address '{exp_path}', got error without address: {err:?}")
+                });
+                let op = addr.operation();
+                assert_eq!(op.path(), exp_path, "[{case_id}] address path");
+                if let Some(exp_method) = expected_addr.get("method").and_then(Value::as_str) {
+                    assert_eq!(op.method(), exp_method, "[{case_id}] address method");
+                }
+                if let Some(exp_code) = expected_addr.get("response_code").and_then(Value::as_u64) {
+                    match addr {
+                        ValidationAddress::Response(r) => {
+                            assert_eq!(r.response_code() as u64, exp_code, "[{case_id}] response code");
                         }
+                        ValidationAddress::CallbackResponse(cr) => {
+                            assert_eq!(
+                                cr.response_code() as u64,
+                                exp_code,
+                                "[{case_id}] cb response code"
+                            );
+                        }
+                        other => panic!("[{case_id}] expected response address, got {other:?}"),
                     }
                 }
             }
@@ -275,10 +276,22 @@ fn assert_error_matches(case_id: &str, err: &ValidationError, expected_err: &Val
         let ValidationError::MultipleOperationsMismatch { matched } = err else {
             panic!("[{case_id}] expected MultipleOperationsMismatch, got {err:?}");
         };
+        let actual_pairs: Vec<(String, String)> = matched
+            .iter()
+            .map(|a| (a.path().to_owned(), a.method().to_owned()))
+            .collect();
+        let expected_pairs: Vec<(String, String)> = exp_matched
+            .iter()
+            .map(|m| {
+                (
+                    m["path"].as_str().unwrap().to_owned(),
+                    m["method"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
         assert_eq!(
-            matched.len(),
-            exp_matched.len(),
-            "[{case_id}] MultipleOperationsMismatch count"
+            actual_pairs, expected_pairs,
+            "[{case_id}] MultipleOperationsMismatch candidates"
         );
     }
 

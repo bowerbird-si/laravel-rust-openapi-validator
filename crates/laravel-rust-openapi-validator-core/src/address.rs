@@ -515,6 +515,29 @@ impl PathTemplate {
         self.full_re.is_match(path)
     }
 
+    /// Extracts parameters by matching `path` from start to end (`^.../?$`), ensuring a server
+    /// prefix segment can never shadow an operation parameter capture.
+    pub(crate) fn extract_params_anchored(&self, path: &str) -> Option<BTreeMap<String, String>> {
+        self.extract_params_anchored_skipping(path, 0)
+    }
+
+    /// Extracts anchored parameters, skipping the first `skip_prefix_params` captures belonging
+    /// to templated server base-path variables.
+    pub(crate) fn extract_params_anchored_skipping(
+        &self,
+        path: &str,
+        skip_prefix_params: usize,
+    ) -> Option<BTreeMap<String, String>> {
+        let caps = self.full_re.captures(path)?;
+        let mut params = BTreeMap::new();
+        for (idx, name) in self.param_names.iter().enumerate().skip(skip_prefix_params) {
+            if let Some(m) = caps.get(idx + 1) {
+                params.insert(name.clone(), m.as_str().to_owned());
+            }
+        }
+        Some(params)
+    }
+
     /// Extracts parameters by finding the first linear-time match of this template inside `path`,
     /// allocating the capture map only after a match is established.
     pub(crate) fn extract_params(&self, path: &str) -> Option<BTreeMap<String, String>> {

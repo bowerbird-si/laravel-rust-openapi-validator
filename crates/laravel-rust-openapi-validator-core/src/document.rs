@@ -1,7 +1,7 @@
 //! Bounded YAML/JSON loading and safe local `$ref` resolution for OpenAPI 3.0 and 3.1 documents.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -13,10 +13,12 @@ use yaml_rust2::Event;
 use yaml_rust2::parser::{EventReceiver, Parser};
 use yaml_rust2::scanner::TScalarStyle;
 
+use crate::address::{PathTemplate, compile_path_template};
 use crate::error::ValidationError;
 use crate::limits::SecurityLimits;
 
-const MAX_PRECOMPILED_PATTERNS: usize = 4096;
+const MAX_PRECOMPILED_PATTERNS: usize = 512;
+const MAX_PRECOMPILED_PATTERN_SOURCE_BYTES: usize = 64 * 1024;
 
 /// A loaded, parsed, and `$ref`-indexed OpenAPI 3.0 or 3.1 document.
 ///
@@ -26,6 +28,7 @@ const MAX_PRECOMPILED_PATTERNS: usize = 4096;
 pub struct OpenApiSpec {
     docs: Arc<Vec<Value>>,
     compiled_patterns: Arc<HashMap<String, Result<Regex, String>>>,
+    compiled_paths: Arc<HashMap<String, PathTemplate>>,
     limits: SecurityLimits,
 }
 
@@ -168,10 +171,12 @@ impl OpenApiSpec {
         loader.preload_all_refs()?;
 
         let compiled_patterns = precompile_spec_patterns(&loader.docs, &limits)?;
+        let compiled_paths = precompile_spec_paths(&loader.docs)?;
 
         let spec = Self {
             docs: Arc::new(loader.docs),
             compiled_patterns: Arc::new(compiled_patterns),
+            compiled_paths: Arc::new(compiled_paths),
             limits,
         };
 
@@ -182,6 +187,10 @@ impl OpenApiSpec {
 
     pub(crate) fn precompiled_pattern(&self, pattern: &str) -> Option<&Result<Regex, String>> {
         self.compiled_patterns.get(pattern)
+    }
+
+    pub(crate) fn compiled_path_template(&self, spec_path: &str) -> Option<&PathTemplate> {
+        self.compiled_paths.get(spec_path)
     }
 
     fn validate_security_declarations(&self) -> Result<(), ValidationError> {
@@ -276,7 +285,7 @@ impl OpenApiSpec {
             let (target_doc_id, pointer_str) = parse_internal_ref(node.doc_id, ref_str)?;
             if !visited.insert((target_doc_id, pointer_str.to_owned())) {
                 return Err(ValidationError::InvalidSchema {
-                    message: format!("Circular $ref detected at '{ref_str}'"),
+                    message: "Circular $ref detected".to_owned(),
                 });
             }
 
@@ -284,12 +293,12 @@ impl OpenApiSpec {
                 .docs
                 .get(target_doc_id)
                 .ok_or_else(|| ValidationError::InvalidSchema {
-                    message: format!("Unresolved $ref target '{ref_str}'"),
+                    message: "Unresolved $ref target".to_owned(),
                 })?;
 
             let target_val = resolve_json_pointer(target_root, pointer_str).ok_or_else(|| {
                 ValidationError::InvalidSchema {
-                    message: format!("Unresolved $ref pointer '{ref_str}'"),
+                    message: "Unresolved $ref pointer".to_owned(),
                 }
             })?;
 
@@ -314,11 +323,11 @@ impl OpenApiSpec {
             .docs
             .get(target_doc_id)
             .ok_or_else(|| ValidationError::InvalidSchema {
-                message: format!("Unresolved $ref target '{ref_str}'"),
+                message: "Unresolved $ref target".to_owned(),
             })?;
         let target_val =
             resolve_json_pointer(target_root, pointer_str).ok_or_else(|| ValidationError::InvalidSchema {
-                message: format!("Unresolved $ref pointer '{ref_str}'"),
+                message: "Unresolved $ref pointer".to_owned(),
             })?;
         Ok(DocNodeRef {
             doc_id: target_doc_id,
@@ -555,6 +564,20 @@ fn redacted_filename(path: &Path) -> String {
         .to_owned()
 }
 
+fn precompile_spec_paths(docs: &[Value]) -> Result<HashMap<String, PathTemplate>, ValidationError> {
+    let mut compiled = HashMap::new();
+    let Some(paths_obj) = docs[0].get("paths").and_then(Value::as_object) else {
+        return Ok(compiled);
+    };
+    for spec_path in paths_obj.keys() {
+        let tmpl = compile_path_template(spec_path).map_err(|e| ValidationError::InvalidSchema {
+            message: format!("Invalid OpenAPI path template: {e}"),
+        })?;
+        compiled.insert(spec_path.clone(), tmpl);
+    }
+    Ok(compiled)
+}
+
 fn precompile_spec_patterns(
     docs: &[Value],
     limits: &SecurityLimits,
@@ -568,7 +591,12 @@ fn precompile_spec_patterns(
                 if let Some(pat) = map.get("pattern").and_then(Value::as_str) {
                     out.insert(pat.to_owned());
                 }
-                for val in map.values() {
+                for (k, val) in map {
+                    // Skip non-schema example payloads so example objects with a `"pattern"`
+                    // field do not consume the spec's regex compilation budget.
+                    if k == "example" || k == "examples" {
+                        continue;
+                    }
                     collect(val, depth + 1, max_depth, out);
                 }
             }
@@ -597,6 +625,17 @@ fn precompile_spec_patterns(
         });
     }
 
+    let total_source_bytes: usize = patterns.iter().map(String::len).sum();
+    if total_source_bytes > MAX_PRECOMPILED_PATTERN_SOURCE_BYTES {
+        return Err(ValidationError::LimitExceeded {
+            limit: "max_regex_size_bytes",
+            detail: format!(
+                "OpenAPI document regex pattern source size {} exceeds limit of {}",
+                total_source_bytes, MAX_PRECOMPILED_PATTERN_SOURCE_BYTES
+            ),
+        });
+    }
+
     let mut compiled = HashMap::with_capacity(patterns.len());
     for pat in patterns {
         let res = RegexBuilder::new(&pat)
@@ -615,7 +654,27 @@ fn read_bounded_file_confined(
     max_bytes: usize,
 ) -> Result<String, ValidationError> {
     let label = redacted_filename(path);
-    let mut file = File::open(path).map_err(|_| ValidationError::Io {
+
+    // Pre-check metadata without following symlinks so FIFOs/devices fail immediately.
+    let pre_meta = fs::symlink_metadata(path).map_err(|_| ValidationError::Io {
+        message: format!("failed to stat OpenAPI file '{label}'"),
+    })?;
+    if !pre_meta.file_type().is_file() {
+        return Err(ValidationError::InvalidSchema {
+            message: format!("OpenAPI path '{label}' is not a regular file"),
+        });
+    }
+
+    // On Unix, open with O_NONBLOCK | O_NOFOLLOW so a concurrently swapped FIFO can never block
+    // open() and a swapped leaf symlink is rejected atomically by the kernel.
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let mut file: File = open_opts.open(path).map_err(|_| ValidationError::Io {
         message: format!("failed to open OpenAPI file '{label}'"),
     })?;
 
@@ -916,12 +975,17 @@ impl BoundedYamlBuilder {
                         entries.insert(key, val);
                     }
                 } else {
-                    match yaml_key_to_string(&val) {
+                    let estimated_key_bytes = match &val {
+                        Value::String(s) => s.len(),
+                        Value::Null | Value::Bool(_) => 5,
+                        Value::Number(_) => 24,
+                        Value::Array(_) | Value::Object(_) => 0,
+                    };
+                    if !self.bump_bytes(estimated_key_bytes) {
+                        return;
+                    }
+                    match yaml_key_to_string(val) {
                         Ok(k) => {
-                            let key_bytes = k.len();
-                            if !self.bump_bytes(key_bytes) {
-                                return;
-                            }
                             if let Some(YamlContainer::Map { pending_key, .. }) = self.stack.last_mut() {
                                 *pending_key = Some(k);
                             }
@@ -1099,9 +1163,9 @@ fn measure_json_value(
     Ok((nodes, bytes))
 }
 
-fn yaml_key_to_string(v: &Value) -> Result<String, ValidationError> {
+fn yaml_key_to_string(v: Value) -> Result<String, ValidationError> {
     match v {
-        Value::String(s) => Ok(s.clone()),
+        Value::String(s) => Ok(s),
         Value::Null => Ok("null".to_owned()),
         Value::Bool(b) => Ok(b.to_string()),
         Value::Number(n) => Ok(n.to_string()),

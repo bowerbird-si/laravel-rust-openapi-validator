@@ -264,7 +264,9 @@ fn validate_path_params(
 ) -> Result<(), ValidationError> {
     let specs = ctx.finder().find_parameters_by_in(addr, "path")?;
     let path = extract_uri_path(uri);
-    let parsed_path_params = addr.operation().parse_params(&path)?;
+    let parsed_path_params = ctx
+        .finder()
+        .extract_params_for_operation(addr.operation(), &path)?;
     let mut map = Map::new();
     for (k, v) in parsed_path_params {
         map.insert(k, Value::String(v));
@@ -498,6 +500,19 @@ fn validate_http_security_scheme(
     req: &HttpServerRequest,
     scheme: &Value,
 ) -> Result<(), ValidationError> {
+    // Validate that the HTTP scheme itself is supported BEFORE checking header presence so
+    // unsupported schemes (e.g. `digest`) always fail closed with InvalidSchema even when
+    // `Authorization` is absent (and cannot fall through to an anonymous `{}` OR branch).
+    let expected_prefix = match scheme.get("scheme").and_then(Value::as_str) {
+        Some(s) if s.eq_ignore_ascii_case("basic") => ("basic", "Basic "),
+        Some(s) if s.eq_ignore_ascii_case("bearer") => ("bearer", "Bearer "),
+        other => {
+            return Err(ValidationError::InvalidSchema {
+                message: format!("Unsupported HTTP security scheme '{}'", other.unwrap_or("")),
+            });
+        }
+    };
+
     let auth_values = req.header_values("Authorization");
     let Some(&first_auth) = auth_values.first() else {
         return Err(ValidationError::InvalidHeaders {
@@ -508,30 +523,12 @@ fn validate_http_security_scheme(
         });
     };
 
-    match scheme.get("scheme").and_then(Value::as_str) {
-        Some(s) if s.eq_ignore_ascii_case("basic") => {
-            if !first_auth.starts_with("Basic ") {
-                return Err(ValidationError::InvalidSecurity {
-                    address: Box::new(addr.clone()),
-                    scheme: Some("basic".to_owned()),
-                    source: None,
-                });
-            }
-        }
-        Some(s) if s.eq_ignore_ascii_case("bearer") => {
-            if !first_auth.starts_with("Bearer ") {
-                return Err(ValidationError::InvalidSecurity {
-                    address: Box::new(addr.clone()),
-                    scheme: Some("bearer".to_owned()),
-                    source: None,
-                });
-            }
-        }
-        other => {
-            return Err(ValidationError::InvalidSchema {
-                message: format!("Unsupported HTTP security scheme '{}'", other.unwrap_or("")),
-            });
-        }
+    if !first_auth.starts_with(expected_prefix.1) {
+        return Err(ValidationError::InvalidSecurity {
+            address: Box::new(addr.clone()),
+            scheme: Some(expected_prefix.0.to_owned()),
+            source: None,
+        });
     }
 
     Ok(())
@@ -758,10 +755,10 @@ fn validate_form_urlencoded_body(
     body: &[u8],
     strategy: ValidationStrategy,
 ) -> Result<(), ValidationError> {
-    ensure_object_schema(resolved_schema_node.value)?;
+    ensure_object_schema(raw_schema_node.value, resolved_schema_node.value)?;
     let text = String::from_utf8_lossy(body);
     let parsed = parse_query_string(&text, ctx.limits)?;
-    let deserialized = deserialize_body_object(ctx, parsed, resolved_schema_node)
+    let deserialized = deserialize_body_object(ctx, parsed, raw_schema_node, resolved_schema_node)
         .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
 
     let validator = ctx.schema_validator(strategy);
@@ -787,38 +784,43 @@ fn validate_multipart_body(
     server_req: Option<&HttpServerRequest>,
     strategy: ValidationStrategy,
 ) -> Result<(), ValidationError> {
-    ensure_object_schema(resolved_schema_node.value)?;
+    ensure_object_schema(raw_schema_node.value, resolved_schema_node.value)?;
 
-    if !body.is_empty() {
-        return validate_plain_multipart(
-            ctx,
-            addr,
-            mt_node,
-            raw_schema_node,
-            resolved_schema_node,
-            full_ct,
-            content_type,
-            body,
-            strategy,
-        );
-    }
-
-    if let Some(req) = server_req {
+    // Only use pre-parsed PSR-7 / server-request fields when raw wire body is empty AND the caller
+    // explicitly supplied parsed body or uploaded files. Empty wire bodies (including responses)
+    // must go through `validate_plain_multipart` so invalid/empty framing is rejected.
+    if body.is_empty()
+        && let Some(req) = server_req
+        && (req.explicit_parsed_body().is_some() || !req.files().is_empty())
+    {
         let mut combined = req.explicit_parsed_body().cloned().unwrap_or_default();
         for (name, file_node) in req.files() {
             combined.insert(name.clone(), normalize_uploaded_file_node(file_node));
         }
+        let deserialized = deserialize_body_object(ctx, combined, raw_schema_node, resolved_schema_node)
+            .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
         let validator = ctx.schema_validator(strategy);
         ctx.validate_schema(
             &validator,
-            &Value::Object(combined),
+            &Value::Object(deserialized),
             raw_schema_node,
             &BreadCrumb::new(),
         )
         .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
+        return Ok(());
     }
 
-    Ok(())
+    validate_plain_multipart(
+        ctx,
+        addr,
+        mt_node,
+        raw_schema_node,
+        resolved_schema_node,
+        full_ct,
+        content_type,
+        body,
+        strategy,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -878,7 +880,7 @@ fn validate_plain_multipart(
         data_map.insert(key, part_val);
     }
 
-    let deserialized = deserialize_body_object(ctx, data_map, resolved_schema_node)
+    let deserialized = deserialize_body_object(ctx, data_map, raw_schema_node, resolved_schema_node)
         .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
 
     let validator = ctx.schema_validator(strategy);
@@ -973,18 +975,19 @@ fn validate_plain_multipart(
     Ok(())
 }
 
-fn ensure_object_schema(schema: &Value) -> Result<(), ValidationError> {
-    let is_obj = match schema.get("type") {
+fn ensure_object_schema(raw_schema: &Value, resolved_schema: &Value) -> Result<(), ValidationError> {
+    let has_object_type = |schema: &Value| match schema.get("type") {
         Some(Value::String(s)) => s == "object",
         Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some("object")),
         _ => false,
     };
-    if !is_obj {
+    if !has_object_type(raw_schema) && !has_object_type(resolved_schema) {
         return Err(ValidationError::SchemaMismatch(Box::new(
             SchemaError::TypeMismatch {
                 expected: vec!["object".to_owned()],
-                actual: schema
+                actual: raw_schema
                     .get("type")
+                    .or_else(|| resolved_schema.get("type"))
                     .and_then(Value::as_str)
                     .unwrap_or("NULL")
                     .to_owned(),
@@ -999,28 +1002,33 @@ fn ensure_object_schema(schema: &Value) -> Result<(), ValidationError> {
 fn deserialize_body_object(
     ctx: &ValidationContext<'_>,
     mut body: Map<String, Value>,
-    schema_node: DocNodeRef<'_>,
+    raw_schema_node: DocNodeRef<'_>,
+    resolved_schema_node: DocNodeRef<'_>,
 ) -> Result<Map<String, Value>, SchemaError> {
-    let Some(props) = schema_node.value.get("properties").and_then(Value::as_object) else {
-        return Ok(body);
-    };
-    for (prop_name, raw_prop_schema) in props {
+    // Collect properties from both resolved `$ref` target and OpenAPI 3.1 sibling `properties`
+    // (siblings take precedence when both declare the same property).
+    let mut prop_nodes: BTreeMap<&str, DocNodeRef<'_>> = BTreeMap::new();
+    for node in [resolved_schema_node, raw_schema_node] {
+        if let Some(props) = node.value.get("properties").and_then(Value::as_object) {
+            for (prop_name, raw_prop_schema) in props {
+                prop_nodes.insert(
+                    prop_name.as_str(),
+                    DocNodeRef {
+                        doc_id: node.doc_id,
+                        value: raw_prop_schema,
+                    },
+                );
+            }
+        }
+    }
+
+    for (prop_name, raw_prop_node) in prop_nodes {
         let Some(existing) = body.get(prop_name).cloned() else {
             continue;
         };
-        let prop_schema = ctx
-            .spec
-            .resolve_node(DocNodeRef {
-                doc_id: schema_node.doc_id,
-                value: raw_prop_schema,
-            })
-            .unwrap_or(DocNodeRef {
-                doc_id: schema_node.doc_id,
-                value: raw_prop_schema,
-            });
-        let param = SerializedParameter::from_schema_node(ctx.spec, prop_schema);
+        let param = SerializedParameter::from_schema_node(ctx.spec, raw_prop_node);
         let cast = param.deserialize(&existing, ctx.limits)?;
-        body.insert(prop_name.clone(), cast);
+        body.insert(prop_name.to_owned(), cast);
     }
     Ok(body)
 }
@@ -1218,9 +1226,17 @@ fn find_multipart_delimiter(
             }
             0
         } else if pos >= 2 && &body[pos - 2..pos] == b"\r\n" {
-            pos - 2
-        } else if body[pos - 1] == b'\n' {
-            pos - 1
+            let ls = pos - 2;
+            if ls < from {
+                // Delimiter immediately follows the previous delimiter's CRLF without any part
+                // content (`--BOUND\r\n--BOUND--`); return so caller rejects overlapping framing.
+                return Some(MultipartDelimiter {
+                    line_start: ls,
+                    is_closing: body[pos + delimiter.len()..].starts_with(b"--"),
+                    next_part_start: pos + delimiter.len(),
+                });
+            }
+            ls
         } else {
             search_pos = pos + 1;
             continue;
@@ -1232,8 +1248,7 @@ fn find_multipart_delimiter(
             while tail < body.len() && matches!(body[tail], b' ' | b'\t') {
                 tail += 1;
             }
-            let valid_end =
-                tail == body.len() || body[tail..].starts_with(b"\r\n") || body[tail..].starts_with(b"\n");
+            let valid_end = tail == body.len() || body[tail..].starts_with(b"\r\n");
             if valid_end {
                 return Some(MultipartDelimiter {
                     line_start,
@@ -1254,13 +1269,6 @@ fn find_multipart_delimiter(
                 line_start,
                 is_closing: false,
                 next_part_start: tail + 2,
-            });
-        }
-        if body[tail..].starts_with(b"\n") {
-            return Some(MultipartDelimiter {
-                line_start,
-                is_closing: false,
-                next_part_start: tail + 1,
             });
         }
 
@@ -1321,26 +1329,31 @@ fn parse_multipart_parts(
             });
         };
 
-        let part_slice = &body[cursor..next.line_start];
-
-        let (hdr_bytes, body_bytes) = if let Some(idx) = find_bytes(part_slice, b"\r\n\r\n") {
-            (&part_slice[..idx], &part_slice[idx + 4..])
-        } else if let Some(idx) = find_bytes(part_slice, b"\n\n") {
-            (&part_slice[..idx], &part_slice[idx + 2..])
-        } else {
+        let Some(part_slice) = body.get(cursor..next.line_start) else {
             return Err(ValidationError::InvalidSchema {
-                message: "Multipart part is missing header/body separator".to_owned(),
+                message: "Overlapping or malformed multipart boundary framing".to_owned(),
             });
         };
+
+        let Some(idx) = find_bytes(part_slice, b"\r\n\r\n") else {
+            return Err(ValidationError::InvalidSchema {
+                message: "Multipart part is missing CRLF header/body separator".to_owned(),
+            });
+        };
+        let (hdr_bytes, body_bytes) = (&part_slice[..idx], &part_slice[idx + 4..]);
 
         let hdr_str = std::str::from_utf8(hdr_bytes).map_err(|_| ValidationError::InvalidSchema {
             message: "Multipart part headers must be valid UTF-8".to_owned(),
         })?;
         let mut headers = Vec::new();
-        for line in hdr_str.lines() {
-            let line = line.trim_end_matches('\r');
+        for line in hdr_str.split("\r\n") {
             if line.is_empty() {
                 continue;
+            }
+            if line.contains('\n') || line.contains('\r') {
+                return Err(ValidationError::InvalidSchema {
+                    message: "Multipart part header contains bare CR or LF".to_owned(),
+                });
             }
             if headers.len() >= limits.max_multipart_headers_per_part {
                 return Err(ValidationError::LimitExceeded {

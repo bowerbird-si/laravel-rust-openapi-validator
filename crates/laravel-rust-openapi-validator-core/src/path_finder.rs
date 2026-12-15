@@ -2,7 +2,6 @@
 //!
 //! PHP equivalents: `League\OpenAPIValidation\PSR7\PathFinder` and `SpecFinder`.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use laravel_rust_uri_core::uri_string;
@@ -63,18 +62,39 @@ impl<'a> PathFinder<'a> {
         for addr in candidates {
             let servers = self.find_servers_for_operation(&addr)?;
             if servers.is_empty() {
-                if OperationAddress::is_path_matches_spec(addr.path(), &self.path) {
+                let is_match = match self.spec.compiled_path_template(addr.path()) {
+                    Some(tmpl) => tmpl.matches_full(&self.path),
+                    None => OperationAddress::is_path_matches_spec(addr.path(), &self.path),
+                };
+                if is_match {
                     let full = addr.path().to_owned();
                     matched.push((full, addr));
                 }
                 continue;
             }
+            // Evaluate all servers for this operation and keep its strongest matching server so
+            // declaration order (e.g. a templated server listed before a concrete server) cannot
+            // hide a concrete match.
+            let mut best_full: Option<((bool, usize), String)> = None;
             for server_url in servers {
                 let full_path = compose_full_operation_path(&server_url, addr.path());
-                if OperationAddress::is_path_matches_spec(&full_path, &self.path) {
-                    matched.push((full_path, addr));
-                    break;
+                let is_match = if full_path == addr.path() {
+                    match self.spec.compiled_path_template(addr.path()) {
+                        Some(tmpl) => tmpl.matches_full(&self.path),
+                        None => OperationAddress::is_path_matches_spec(&full_path, &self.path),
+                    }
+                } else {
+                    OperationAddress::is_path_matches_spec(&full_path, &self.path)
+                };
+                if is_match {
+                    let key = route_specificity_key(&full_path, &addr, &self.path);
+                    if best_full.as_ref().is_none_or(|(best_key, _)| key > *best_key) {
+                        best_full = Some((key, full_path));
+                    }
                 }
+            }
+            if let Some((_, full_path)) = best_full {
+                matched.push((full_path, addr));
             }
         }
 
@@ -115,10 +135,15 @@ impl<'a> PathFinder<'a> {
         };
 
         for (spec_path, raw_path_item) in paths_obj {
-            let Ok(template) = compile_path_template(spec_path) else {
-                continue;
+            let matches = match self.spec.compiled_path_template(spec_path) {
+                Some(tmpl) => tmpl.matches_suffix(&self.path),
+                None => compile_path_template(spec_path)
+                    .map_err(|e| ValidationError::InvalidSchema {
+                        message: format!("Invalid OpenAPI path template: {e}"),
+                    })?
+                    .matches_suffix(&self.path),
             };
-            if !template.matches_suffix(&self.path) {
+            if !matches {
                 continue;
             }
             let path_item = self.spec.resolve_node(DocNodeRef {
@@ -218,6 +243,12 @@ fn compose_full_operation_path(server_url: &str, op_path: &str) -> String {
     format!("{prefix}/{suffix}")
 }
 
+fn route_specificity_key(full_path: &str, addr: &OperationAddress, request_path: &str) -> (bool, usize) {
+    let is_static = count_placeholders_in(full_path) == 0 && !addr.has_placeholders();
+    let exact = count_exact_match_parts_between(full_path, request_path);
+    (is_static, exact)
+}
+
 fn prioritize_static_paths(
     paths: Vec<(String, OperationAddress)>,
     request_path: &str,
@@ -239,24 +270,20 @@ fn prioritize_static_paths(
             .collect();
     }
 
-    // Score remaining parameterized routes using the full server-prefixed path template against
-    // the concrete request path: highest exact-segment match count, then fewest placeholders.
-    let scored: Vec<((usize, Reverse<usize>), OperationAddress)> = paths
+    // Score remaining parameterized routes by highest exact-segment match count against the
+    // full server-prefixed path (preserving equal-exact-part candidates as upstream PHP does).
+    let scored: Vec<(usize, OperationAddress)> = paths
         .into_iter()
-        .map(|(full, addr)| {
-            let exact = count_exact_match_parts_between(&full, request_path);
-            let placeholders = count_placeholders_in(&full);
-            ((exact, Reverse(placeholders)), addr)
-        })
+        .map(|(full, addr)| (count_exact_match_parts_between(&full, request_path), addr))
         .collect();
 
-    let Some(best_key) = scored.iter().map(|(k, _)| *k).max() else {
+    let Some(best_exact) = scored.iter().map(|(exact, _)| *exact).max() else {
         return Vec::new();
     };
 
     scored
         .into_iter()
-        .filter_map(|(k, addr)| (k == best_key).then_some(addr))
+        .filter_map(|(exact, addr)| (exact == best_exact).then_some(addr))
         .collect()
 }
 
@@ -271,6 +298,54 @@ pub(crate) struct SpecFinder<'a> {
 impl<'a> SpecFinder<'a> {
     pub(crate) fn new(spec: &'a OpenApiSpec) -> Self {
         Self { spec }
+    }
+
+    /// Extracts operation path parameters using an anchored (`^.../?$`) match against the
+    /// strongest matching server-prefixed full path so server base-path segments cannot shadow
+    /// operation parameter captures.
+    pub(crate) fn extract_params_for_operation(
+        &self,
+        op: &OperationAddress,
+        raw_path: &str,
+    ) -> Result<BTreeMap<String, String>, ValidationError> {
+        let path_only = raw_path.split('?').next().unwrap_or(raw_path);
+        let finder = PathFinder::new(self.spec, path_only, op.method());
+        let servers = finder.find_servers_for_operation(op)?;
+
+        if !servers.is_empty() {
+            let mut best: Option<((bool, usize), String, String)> = None;
+            for server_url in servers {
+                let full_path = compose_full_operation_path(&server_url, op.path());
+                if OperationAddress::is_path_matches_spec(&full_path, path_only) {
+                    let key = route_specificity_key(&full_path, op, path_only);
+                    if best.as_ref().is_none_or(|(k, _, _)| key > *k) {
+                        let server_prefix = extract_uri_path(&server_url);
+                        best = Some((key, server_prefix, full_path));
+                    }
+                }
+            }
+            if let Some((_, server_prefix, full_path)) = best {
+                let server_param_count = count_placeholders_in(server_prefix.trim_end_matches('/'));
+                let full_tmpl =
+                    compile_path_template(&full_path).map_err(|_| ValidationError::InvalidSchema {
+                        message: format!("Braces in path '{}' are not balanced.", op.path()),
+                    })?;
+                if let Some(params) =
+                    full_tmpl.extract_params_anchored_skipping(path_only, server_param_count)
+                {
+                    return Ok(params);
+                }
+            }
+        }
+
+        if let Some(tmpl) = self.spec.compiled_path_template(op.path())
+            && let Some(params) = tmpl.extract_params_anchored(path_only)
+        {
+            return Ok(params);
+        }
+
+        // Fallback for routed validation where a caller passes a server-prefixed path directly.
+        op.parse_params(path_only)
     }
 
     pub(crate) fn find_path_spec(&self, addr: &OperationAddress) -> Result<DocNodeRef<'a>, ValidationError> {

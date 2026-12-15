@@ -793,3 +793,272 @@ paths:
     let err = OpenApiSpec::from_yaml_str(remote_with_secret).unwrap_err();
     assert!(!err.to_string().contains("SUPER_SECRET_SIG"));
 }
+
+#[test]
+fn multipart_overlapping_bare_lf_empty_response_and_form_ref_siblings() {
+    use laravel_rust_openapi_validator_core::{HttpResponse, OperationAddress};
+
+    let yaml = "\
+openapi: 3.1.0
+info:
+  title: Multipart & Form Hardening
+  version: 1.0.0
+components:
+  schemas:
+    BaseForm:
+      type: object
+      properties:
+        a:
+          type: string
+paths:
+  /upload:
+    post:
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BaseForm'
+              required: [a]
+              additionalProperties: false
+      responses:
+        '200':
+          description: OK
+          content:
+            multipart/form-data:
+              schema:
+                type: object
+                required: [a]
+                properties:
+                  a:
+                    type: string
+  /form:
+    post:
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BaseForm'
+              properties:
+                count:
+                  type: integer
+              required: [a, count]
+      responses:
+        '200':
+          description: OK
+";
+    let req_v = ValidatorBuilder::new()
+        .from_yaml(yaml)
+        .build_server_request_validator()
+        .unwrap();
+    let res_v = ValidatorBuilder::new()
+        .from_yaml(yaml)
+        .build_response_validator()
+        .unwrap();
+
+    // 1. Overlapping delimiter `--BOUND\r\n--BOUND--` MUST return typed error, never panic.
+    let overlap_req = HttpServerRequest::new("POST", "/upload")
+        .header("Content-Type", "multipart/form-data; boundary=BOUND")
+        .body("--BOUND\r\n--BOUND--");
+    assert!(matches!(
+        req_v.validate(&overlap_req),
+        Err(ValidationError::InvalidBody { .. })
+    ));
+
+    // 2. Bare-LF delimiter framing MUST be rejected per RFC 2046 CRLF consistency.
+    let bare_lf_req = HttpServerRequest::new("POST", "/upload")
+        .header("Content-Type", "multipart/form-data; boundary=BOUND")
+        .body("--BOUND\nContent-Disposition: form-data; name=\"a\"\n\nhi\n--BOUND--\n");
+    assert!(matches!(
+        req_v.validate(&bare_lf_req),
+        Err(ValidationError::InvalidBody { .. })
+    ));
+
+    // 3. Empty wire multipart response MUST be rejected, never silently pass.
+    let empty_res = HttpResponse::new(200)
+        .header("Content-Type", "multipart/form-data; boundary=BOUND")
+        .body(Vec::new());
+    assert!(matches!(
+        res_v.validate(&OperationAddress::new("/upload", "post"), &empty_res),
+        Err(ValidationError::InvalidBody { .. })
+    ));
+
+    // 4. OAS 3.1 `$ref` sibling property on form-urlencoded deserializes `count` as integer.
+    let ok_form = HttpServerRequest::new("POST", "/form")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body("a=hello&count=42");
+    req_v.validate(&ok_form).unwrap();
+}
+
+#[test]
+fn server_order_anchored_param_capture_digest_without_header_and_regex_limit_enforcement() {
+    use laravel_rust_openapi_validator_core::MemorySpecCache;
+    use std::sync::Arc;
+
+    // 1. Earlier templated server must not hide later concrete server match for `/users/me`,
+    //    and anchored extraction must capture the operation param rather than a shadowed prefix.
+    let yaml = "\
+openapi: 3.0.2
+info:
+  title: Server Order & Anchored Params
+  version: 1.0.0
+servers:
+  - url: https://api.example.com/{env}/v1
+  - url: https://api.example.com/prod/v1
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    digestAuth:
+      type: http
+      scheme: digest
+paths:
+  /users/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: OK
+  /users/me:
+    get:
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+  /digest-or-anon:
+    get:
+      security:
+        - digestAuth: []
+        - {}
+      responses:
+        '200':
+          description: OK
+";
+    let v = ValidatorBuilder::new()
+        .from_yaml(yaml)
+        .build_server_request_validator()
+        .unwrap();
+
+    // Concrete `/prod/v1/users/me` without Bearer fails with InvalidSecurity even though templated
+    // `{env}/v1` was listed first.
+    let err = v
+        .validate(&HttpServerRequest::new("GET", "/prod/v1/users/me"))
+        .expect_err("concrete server match must prevent fallthrough");
+    assert!(matches!(err, ValidationError::InvalidSecurity { .. }));
+
+    // Unsupported `digest` scheme MUST fail closed with InvalidSchema even when `Authorization`
+    // is missing and an anonymous `{}` branch follows.
+    let err = v
+        .validate(&HttpServerRequest::new("GET", "/prod/v1/digest-or-anon"))
+        .expect_err("unsupported HTTP scheme without header must fail closed before {}");
+    assert!(matches!(err, ValidationError::InvalidSchema { .. }));
+
+    // Anchored parameter extraction when server base path mimics the operation path.
+    let prefix_yaml = "\
+openapi: 3.0.2
+info:
+  title: Shadow Prefix
+  version: 1.0.0
+servers:
+  - url: https://api.example.com/books/999
+paths:
+  /books/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: OK
+";
+    let pv = ValidatorBuilder::new()
+        .from_yaml(prefix_yaml)
+        .build_server_request_validator()
+        .unwrap();
+    // Prefix has `/books/999` (valid int), actual op param is `not-an-int` -> MUST FAIL!
+    let bad_param = HttpServerRequest::new("GET", "/books/999/books/not-an-int");
+    assert!(matches!(
+        pv.validate(&bad_param),
+        Err(ValidationError::InvalidPath { .. })
+    ));
+
+    // 2. Stricter validator regex limit is not bypassed by looser spec or cache entry.
+    let regex_yaml = "\
+openapi: 3.0.2
+info:
+  title: Regex Cache Limit
+  version: 1.0.0
+paths:
+  /r:
+    get:
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z]{1,200}$'
+      responses:
+        '200':
+          description: OK
+";
+    let cache = Arc::new(MemorySpecCache::new());
+    let mut loose_limits = SecurityLimits::new();
+    loose_limits.max_regex_size_bytes = 1024 * 1024;
+    let loose_v = ValidatorBuilder::new()
+        .from_yaml(regex_yaml)
+        .with_cache(cache.clone(), None)
+        .override_cache_key("regex-shared")
+        .with_limits(loose_limits)
+        .build_server_request_validator()
+        .unwrap();
+    loose_v
+        .validate(&HttpServerRequest::new("GET", "/r?q=abc"))
+        .unwrap();
+
+    // Tight regex limit on both a cached builder and precreated spec must enforce the tighter cap.
+    let mut tight_limits = SecurityLimits::new();
+    tight_limits.max_regex_size_bytes = 256;
+    let tight_v = ValidatorBuilder::new()
+        .from_spec(loose_v.spec().clone())
+        .with_limits(tight_limits.clone())
+        .build_server_request_validator()
+        .unwrap();
+    assert!(matches!(
+        tight_v.validate(&HttpServerRequest::new("GET", "/r?q=abc")),
+        Err(ValidationError::InvalidSchema { .. })
+    ));
+    let tight_cached_v = ValidatorBuilder::new()
+        .from_yaml(regex_yaml)
+        .with_cache(cache, None)
+        .override_cache_key("regex-shared")
+        .with_limits(tight_limits)
+        .build_server_request_validator()
+        .unwrap();
+    assert!(matches!(
+        tight_cached_v.validate(&HttpServerRequest::new("GET", "/r?q=abc")),
+        Err(ValidationError::InvalidSchema { .. })
+    ));
+
+    // 3. Unresolved internal `$ref` error does not leak internal fragment text.
+    let bad_ref = "\
+openapi: 3.0.2
+info:
+  title: Bad Ref
+  version: 1.0.0
+security:
+  $ref: '#/components/x-internal/SECRET_FRAGMENT_NAME'
+paths: {}
+";
+    let err = OpenApiSpec::from_yaml_str(bad_ref).unwrap_err();
+    assert!(!err.to_string().contains("SECRET_FRAGMENT_NAME"));
+}

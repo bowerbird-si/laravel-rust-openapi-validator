@@ -1898,6 +1898,7 @@ dependencies = [
  "base64 0.22.1",
  "laravel-rust-json-schema-core",
  "laravel-rust-uri-core",
+ "libc",
  "regex",
  "serde_json",
  "tempfile",
