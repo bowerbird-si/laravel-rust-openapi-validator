@@ -1,0 +1,83 @@
+tagline = "OpenAPI 3.0 and 3.1 HTTP request and response validation for Laravel for Rust."
+lead = "Validate incoming HTTP requests and outgoing responses against OpenAPI YAML, JSON, or laravel-rust-openapi-builder documents with bounded parsing, local-only $ref resolution, and 137 PHP parity fixtures."
+install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-openapi-validator laravel-rust-openapi-validator"
+
+[[feature]]
+title = "OpenAPI 3.0 and 3.1 loading"
+text = "Load YAML or JSON specs from strings, local files, or laravel-rust-openapi-builder with local and confined file $ref resolution."
+
+[[feature]]
+title = "Path, server, and parameter matching"
+text = "Resolve server base paths, prioritize static paths, and deserialize path, query, header, and cookie styles."
+
+[[feature]]
+title = "JSON, form, and multipart bodies"
+text = "Validate application/*json, form-urlencoded, raw unipart, and multipart/* bodies including encoding headers and uploads."
+
+[[feature]]
+title = "Security schemes and callbacks"
+text = "Enforce OR/AND HTTP Basic, Bearer, and API key security requirements plus webhook callback requests and responses."
+
+[[feature]]
+title = "Laravel middleware and test helpers"
+text = "Attach ValidateOpenApi middleware with bounded body streaming and assert TestResponse values against your OpenAPI spec."
+
+[[feature]]
+title = "Bounded untrusted input handling"
+text = "Forbid remote $refs, block YAML alias bombs, cap body and multipart limits, and run schema patterns in linear time."
+
+[[example]]
+title = "Validate a request and response"
+text = "Load an OpenAPI YAML document, match the incoming server request, and verify the JSON response."
+lang = "rust"
+code = """
+use laravel_rust_openapi_validator::{
+    HttpResponse, HttpServerRequest, ValidationError, ValidatorBuilder,
+};
+
+fn validate(spec_yaml: &str) -> Result<(), ValidationError> {
+    let builder = ValidatorBuilder::new().from_yaml(spec_yaml);
+    let req_validator = builder.build_server_request_validator()?;
+    let res_validator = builder.build_response_validator()?;
+
+    let matched = req_validator.validate(&HttpServerRequest::new("GET", "/books/42"))?;
+    let response = HttpResponse::new(200)
+        .header("Content-Type", "application/json")
+        .body(r#"{"id":42,"title":"Example Book"}"#);
+    res_validator.validate(&matched, &response)?;
+    Ok(())
+}
+"""
+
+[[example]]
+title = "Validate a Laravel route against OpenApiDocument"
+text = "Attach ValidateOpenApi middleware built directly from a laravel-rust-openapi-builder document."
+lang = "rust"
+code = """
+use laravel::routing::Router;
+use laravel_rust_openapi_builder::{HttpMethod, OpenApiDocument};
+use laravel_rust_openapi_validator::{ValidateOpenApi, ValidationError};
+
+fn routes(router: &mut Router) -> Result<(), ValidationError> {
+    let doc = OpenApiDocument::new("Library", "1.0")
+        .route(HttpMethod::Get, "/books", "Books", "List books");
+    let middleware = ValidateOpenApi::from_document(&doc)?;
+
+    router.get("/books", || async { "ok" }).middleware(middleware);
+    Ok(())
+}
+"""
+
+[[example]]
+title = "Assert TestResponse conformance"
+text = "Verify handler responses against your OpenAPI document inside Laravel integration tests."
+lang = "rust"
+code = """
+use laravel::testing::TestResponse;
+use laravel_rust_openapi_builder::OpenApiDocument;
+use laravel_rust_openapi_validator::testing::TestResponseOpenApiExt;
+
+fn assert_contract(doc: &OpenApiDocument, response: &TestResponse) {
+    response.assert_valid_openapi_document(doc, "GET", "/books");
+}
+"""

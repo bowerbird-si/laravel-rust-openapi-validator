@@ -23,9 +23,17 @@ listed = false                  # true once the package's listing on oss.bowerbi
 scorecard_badge = false         # true once an OpenSSF Scorecard report is published
 # twin = "goblade"       # optional, for Rust and Go packages with different names
 
-# [[readme.related]]
-# package = "oxblade-icons"
-# why = "Icon components for oxblade templates"
+[[readme.related]]
+package = "laravel-rust-openapi-builder"
+why = "Build OpenAPI 3.1 documents from Laravel for Rust routes"
+
+[[readme.related]]
+package = "laravel-rust-json-schema"
+why = "JSON Schema validation powering leaf schema keywords"
+
+[[readme.related]]
+package = "laravel-rust-uri"
+why = "RFC 3986 URI parsing powering URI format and path checks"
 
 [ci]
 services = []                   # postgres, redis, mysql: started by `kit ci` in CI

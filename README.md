@@ -19,10 +19,57 @@ laravel-rust-openapi-validator = { git = "https://github.com/bowerbird-si/larave
 ```
 
 ```rust
-//! Quick start: the README shows this program, and CI builds and runs it.
+use laravel_rust_openapi_validator::{
+    HttpResponse, HttpServerRequest, OperationAddress, ValidationError, ValidatorBuilder,
+};
 
-fn main() {
-    println!("laravel-rust-openapi-validator {}", laravel_rust_openapi_validator::version());
+fn main() -> Result<(), ValidationError> {
+    let spec = r#"
+openapi: 3.0.2
+info:
+  title: Books API
+  version: 1.0.0
+paths:
+  /books/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Book found
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - title
+                properties:
+                  id:
+                    type: integer
+                  title:
+                    type: string
+"#;
+
+    let builder = ValidatorBuilder::new().from_yaml(spec);
+    let request_validator = builder.build_server_request_validator()?;
+    let response_validator = builder.build_response_validator()?;
+
+    let request = HttpServerRequest::new("GET", "/books/42");
+    let matched: OperationAddress = request_validator.validate(&request)?;
+
+    let response = HttpResponse::new(200)
+        .header("Content-Type", "application/json")
+        .body(r#"{"id":42,"title":"Example Book"}"#);
+    response_validator.validate(&matched, &response)?;
+
+    println!("Validated {} {}", matched.method().to_uppercase(), matched.path());
+    Ok(())
 }
 ```
 
@@ -45,7 +92,9 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- **No Slim double-pass adapter (`middleware.slim_adapter`):** PHP's `PSR15\SlimAdapter` adapts PSR-15 middleware to Slim's double-pass signature. Laravel for Rust uses native async middleware (`ValidateOpenApi` implementing `laravel::http::Middleware`) and framework-free `ValidationMiddleware`.
+- **Per-validator format registry:** Custom formats are registered on a `FormatRegistry` passed to `ValidatorBuilder::with_formats` or `ValidateOpenApi::with_formats`, rather than a process-wide mutable static container.
+- **Bounded untrusted input handling:** Remote `$ref` URIs are always rejected, relative file `$ref`s are confined to `SecurityLimits::allowed_ref_root`, YAML/JSON/body/multipart limits are enforced by default, and schema `pattern` regexes run on a linear-time engine.
 
 ## Installation and configuration
 
@@ -61,13 +110,16 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-openapi-validator/b
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-18 tests · 137 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
+23 tests · 137 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
 ## Related packages
 
 - [`laravel-go-openapi-validator`](https://github.com/bowerbird-si/laravel-go-openapi-validator): the Go version of this package.
+- [`laravel-rust-openapi-builder`](https://github.com/bowerbird-si/laravel-rust-openapi-builder): build OpenAPI 3.1 documents from Laravel for Rust routes.
+- [`laravel-rust-json-schema`](https://github.com/bowerbird-si/laravel-rust-json-schema): JSON Schema validation powering leaf schema keywords.
+- [`laravel-rust-uri`](https://github.com/bowerbird-si/laravel-rust-uri): RFC 3986 URI parsing powering URI format and path checks.
 <!-- /kit:related -->
 
 ## Contributing
