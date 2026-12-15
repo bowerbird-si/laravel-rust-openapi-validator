@@ -1,11 +1,13 @@
 //! Bounded YAML/JSON loading and safe local `$ref` resolution for OpenAPI 3.0 and 3.1 documents.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use laravel_rust_json_schema_core::{JsonPointer, parse_json_bounded};
+use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Number, Value};
 use yaml_rust2::Event;
 use yaml_rust2::parser::{EventReceiver, Parser};
@@ -14,6 +16,8 @@ use yaml_rust2::scanner::TScalarStyle;
 use crate::error::ValidationError;
 use crate::limits::SecurityLimits;
 
+const MAX_PRECOMPILED_PATTERNS: usize = 4096;
+
 /// A loaded, parsed, and `$ref`-indexed OpenAPI 3.0 or 3.1 document.
 ///
 /// External files referenced by relative `$ref` are loaded only from within the configured
@@ -21,6 +25,7 @@ use crate::limits::SecurityLimits;
 #[derive(Clone, Debug)]
 pub struct OpenApiSpec {
     docs: Arc<Vec<Value>>,
+    compiled_patterns: Arc<HashMap<String, Result<Regex, String>>>,
     limits: SecurityLimits,
 }
 
@@ -127,7 +132,7 @@ impl OpenApiSpec {
             });
         }
 
-        let content = read_bounded_file(&canonical, limits.max_document_bytes)?;
+        let content = read_bounded_file_confined(&canonical, &allowed_root, limits.max_document_bytes)?;
         let root = match format {
             FileFormat::Yaml => parse_yaml_bounded(&content, &limits)?,
             FileFormat::Json => parse_json_value_bounded(&content, &limits)?,
@@ -162,10 +167,78 @@ impl OpenApiSpec {
         // while rejecting any remote `$ref` or out-of-root file escape.
         loader.preload_all_refs()?;
 
-        Ok(Self {
+        let compiled_patterns = precompile_spec_patterns(&loader.docs, &limits)?;
+
+        let spec = Self {
             docs: Arc::new(loader.docs),
+            compiled_patterns: Arc::new(compiled_patterns),
             limits,
-        })
+        };
+
+        spec.validate_security_declarations()?;
+
+        Ok(spec)
+    }
+
+    pub(crate) fn precompiled_pattern(&self, pattern: &str) -> Option<&Result<Regex, String>> {
+        self.compiled_patterns.get(pattern)
+    }
+
+    fn validate_security_declarations(&self) -> Result<(), ValidationError> {
+        let root = self.root_node();
+        if let Some(root_sec) = root.value.get("security") {
+            let resolved = self.resolve_node(DocNodeRef {
+                doc_id: root.doc_id,
+                value: root_sec,
+            })?;
+            if !resolved.value.is_array() {
+                return Err(ValidationError::InvalidSchema {
+                    message: "Root 'security' declaration must be an array of requirement objects".to_owned(),
+                });
+            }
+        }
+        if let Some(raw_paths) = root.value.get("paths") {
+            let paths = self.resolve_node(DocNodeRef {
+                doc_id: root.doc_id,
+                value: raw_paths,
+            })?;
+            if let Some(paths_obj) = paths.value.as_object() {
+                const METHODS: &[&str] = &[
+                    "get", "put", "post", "delete", "options", "head", "patch", "trace",
+                ];
+                for raw_item in paths_obj.values() {
+                    let item = self.resolve_node(DocNodeRef {
+                        doc_id: paths.doc_id,
+                        value: raw_item,
+                    })?;
+                    let Some(item_obj) = item.value.as_object() else {
+                        continue;
+                    };
+                    for &m in METHODS {
+                        let Some(raw_op) = item_obj.get(m) else {
+                            continue;
+                        };
+                        let op = self.resolve_node(DocNodeRef {
+                            doc_id: item.doc_id,
+                            value: raw_op,
+                        })?;
+                        if let Some(op_sec) = op.value.get("security") {
+                            let resolved = self.resolve_node(DocNodeRef {
+                                doc_id: op.doc_id,
+                                value: op_sec,
+                            })?;
+                            if !resolved.value.is_array() {
+                                return Err(ValidationError::InvalidSchema {
+                                    message: "Operation 'security' declaration must be an array of requirement objects"
+                                        .to_owned(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn root_node(&self) -> DocNodeRef<'_> {
@@ -381,9 +454,7 @@ impl RefStoreLoader {
         // Reject any remote scheme (http:, https:, file:, ftp:, data:, etc.) or scheme-relative //.
         if has_uri_scheme(ref_str) || ref_str.starts_with("//") {
             return Err(ValidationError::InvalidSchema {
-                message: format!(
-                    "Remote or scheme-qualified $ref '{ref_str}' is forbidden; only local and bounded relative file references are allowed"
-                ),
+                message: "Remote or scheme-qualified $ref is forbidden; only local and bounded relative file references are allowed".to_owned(),
             });
         }
 
@@ -394,9 +465,8 @@ impl RefStoreLoader {
 
         let Some(allowed_root) = &self.allowed_root else {
             return Err(ValidationError::InvalidSchema {
-                message: format!(
-                    "External file $ref '{ref_str}' is not allowed when loading an OpenAPI document from a string"
-                ),
+                message: "External file $ref is not allowed when loading an OpenAPI document from a string"
+                    .to_owned(),
             });
         };
 
@@ -405,7 +475,7 @@ impl RefStoreLoader {
             .get(&doc_id)
             .and_then(|p| p.parent())
             .ok_or_else(|| ValidationError::InvalidSchema {
-                message: format!("Cannot resolve relative $ref '{ref_str}' without a base file"),
+                message: "Cannot resolve relative $ref without a base file".to_owned(),
             })?;
 
         let rel_path = Path::new(file_part);
@@ -415,17 +485,18 @@ impl RefStoreLoader {
                 .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
         {
             return Err(ValidationError::InvalidSchema {
-                message: format!("Absolute file $ref '{ref_str}' is forbidden"),
+                message: "Absolute file $ref is forbidden".to_owned(),
             });
         }
 
+        let label = redacted_filename(rel_path);
         let candidate = base_dir.join(rel_path);
         let canonical = fs::canonicalize(&candidate).map_err(|_| ValidationError::Io {
-            message: format!("failed to resolve $ref file '{ref_str}'"),
+            message: format!("failed to resolve $ref file '{label}'"),
         })?;
         if !canonical.starts_with(allowed_root) {
             return Err(ValidationError::InvalidSchema {
-                message: format!("File $ref '{ref_str}' escapes the allowed reference root directory"),
+                message: format!("File $ref '{label}' escapes the allowed reference root directory"),
             });
         }
 
@@ -441,7 +512,8 @@ impl RefStoreLoader {
                     ),
                 });
             }
-            let content = read_bounded_file(&canonical, self.limits.max_document_bytes)?;
+            let content =
+                read_bounded_file_confined(&canonical, allowed_root, self.limits.max_document_bytes)?;
             let is_json = canonical
                 .extension()
                 .and_then(|e| e.to_str())
@@ -483,12 +555,120 @@ fn redacted_filename(path: &Path) -> String {
         .to_owned()
 }
 
-fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String, ValidationError> {
+fn precompile_spec_patterns(
+    docs: &[Value],
+    limits: &SecurityLimits,
+) -> Result<HashMap<String, Result<Regex, String>>, ValidationError> {
+    fn collect(v: &Value, depth: usize, max_depth: usize, out: &mut HashSet<String>) {
+        if depth > max_depth {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(pat) = map.get("pattern").and_then(Value::as_str) {
+                    out.insert(pat.to_owned());
+                }
+                for val in map.values() {
+                    collect(val, depth + 1, max_depth, out);
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, depth + 1, max_depth, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut patterns = HashSet::new();
+    for doc in docs {
+        collect(doc, 0, limits.max_json_depth, &mut patterns);
+    }
+
+    if patterns.len() > MAX_PRECOMPILED_PATTERNS {
+        return Err(ValidationError::LimitExceeded {
+            limit: "max_regex_size_bytes",
+            detail: format!(
+                "OpenAPI document defines {} distinct regex patterns, exceeding limit of {}",
+                patterns.len(),
+                MAX_PRECOMPILED_PATTERNS
+            ),
+        });
+    }
+
+    let mut compiled = HashMap::with_capacity(patterns.len());
+    for pat in patterns {
+        let res = RegexBuilder::new(&pat)
+            .size_limit(limits.max_regex_size_bytes)
+            .dfa_size_limit(limits.max_regex_dfa_size_bytes)
+            .build()
+            .map_err(|e| e.to_string());
+        compiled.insert(pat, res);
+    }
+    Ok(compiled)
+}
+
+fn read_bounded_file_confined(
+    path: &Path,
+    allowed_root: &Path,
+    max_bytes: usize,
+) -> Result<String, ValidationError> {
     let label = redacted_filename(path);
-    let meta = fs::metadata(path).map_err(|_| ValidationError::Io {
+    let mut file = File::open(path).map_err(|_| ValidationError::Io {
+        message: format!("failed to open OpenAPI file '{label}'"),
+    })?;
+
+    let meta = file.metadata().map_err(|_| ValidationError::Io {
         message: format!("failed to stat OpenAPI file '{label}'"),
     })?;
-    if meta.len() as usize > max_bytes {
+    if !meta.is_file() {
+        return Err(ValidationError::InvalidSchema {
+            message: format!("OpenAPI path '{label}' is not a regular file"),
+        });
+    }
+
+    // Re-verify confinement against the opened file descriptor to prevent symlink/swap TOCTOU.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let fd_link = format!("/proc/self/fd/{}", file.as_raw_fd());
+        if let Ok(resolved_fd_path) = fs::read_link(&fd_link)
+            && !resolved_fd_path.starts_with(allowed_root)
+        {
+            return Err(ValidationError::InvalidSchema {
+                message: format!("File $ref '{label}' escapes the allowed reference root directory"),
+            });
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let re_canon = fs::canonicalize(path).map_err(|_| ValidationError::Io {
+            message: format!("failed to verify OpenAPI file '{label}'"),
+        })?;
+        let re_meta = fs::metadata(&re_canon).map_err(|_| ValidationError::Io {
+            message: format!("failed to verify OpenAPI file '{label}'"),
+        })?;
+        if !re_canon.starts_with(allowed_root) || meta.dev() != re_meta.dev() || meta.ino() != re_meta.ino() {
+            return Err(ValidationError::InvalidSchema {
+                message: format!("File $ref '{label}' escapes the allowed reference root directory"),
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let re_canon = fs::canonicalize(path).map_err(|_| ValidationError::Io {
+            message: format!("failed to verify OpenAPI file '{label}'"),
+        })?;
+        if !re_canon.starts_with(allowed_root) {
+            return Err(ValidationError::InvalidSchema {
+                message: format!("File $ref '{label}' escapes the allowed reference root directory"),
+            });
+        }
+    }
+
+    if meta.len() > max_bytes as u64 {
         return Err(ValidationError::LimitExceeded {
             limit: "max_document_bytes",
             detail: format!(
@@ -497,13 +677,19 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String, Validation
             ),
         });
     }
-    let bytes = fs::read(path).map_err(|_| ValidationError::Io {
-        message: format!("failed to read OpenAPI file '{label}'"),
-    })?;
+
+    let cap = (max_bytes as u64).saturating_add(1);
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+    file.by_ref()
+        .take(cap)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ValidationError::Io {
+            message: format!("failed to read OpenAPI file '{label}'"),
+        })?;
     if bytes.len() > max_bytes {
         return Err(ValidationError::LimitExceeded {
             limit: "max_document_bytes",
-            detail: format!("file size exceeded limit of {max_bytes} bytes"),
+            detail: format!("file '{label}' size exceeded limit of {max_bytes} bytes"),
         });
     }
     String::from_utf8(bytes).map_err(|e| ValidationError::InvalidSchema {
@@ -624,11 +810,13 @@ enum YamlContainer {
 
 struct BoundedYamlBuilder {
     stack: Vec<YamlContainer>,
-    anchors: BTreeMap<usize, (Value, usize)>,
+    anchors: BTreeMap<usize, (Value, usize, usize)>,
     doc: Option<Value>,
     nodes: usize,
+    expanded_bytes: usize,
     alias_expansions: usize,
     max_nodes: usize,
+    max_bytes: usize,
     max_depth: usize,
     max_alias_expansions: usize,
     error: Option<ValidationError>,
@@ -641,8 +829,10 @@ impl BoundedYamlBuilder {
             anchors: BTreeMap::new(),
             doc: None,
             nodes: 0,
+            expanded_bytes: 0,
             alias_expansions: 0,
             max_nodes: limits.max_document_nodes,
+            max_bytes: limits.max_document_bytes,
             max_depth: limits.max_json_depth,
             max_alias_expansions: limits.max_yaml_alias_expansions,
             error: None,
@@ -661,16 +851,31 @@ impl BoundedYamlBuilder {
         true
     }
 
+    fn bump_bytes(&mut self, count: usize) -> bool {
+        self.expanded_bytes = self.expanded_bytes.saturating_add(count);
+        if self.expanded_bytes > self.max_bytes {
+            self.error = Some(ValidationError::LimitExceeded {
+                limit: "max_document_bytes",
+                detail: format!("YAML expanded byte budget exceeded limit of {}", self.max_bytes),
+            });
+            return false;
+        }
+        true
+    }
+
     fn insert_value(&mut self, val: Value, anchor: usize) {
         if anchor > 0 {
-            if let Ok(node_count) = count_json_nodes(&val, self.max_nodes, self.max_depth) {
-                self.anchors.insert(anchor, (val.clone(), node_count));
-            } else {
-                self.error = Some(ValidationError::LimitExceeded {
-                    limit: "max_document_nodes",
-                    detail: format!("YAML anchor exceeds node/depth limit of {}", self.max_nodes),
-                });
-                return;
+            match measure_json_value(&val, self.max_nodes, self.max_depth) {
+                Ok((node_count, byte_count)) => {
+                    if !self.bump_bytes(byte_count) {
+                        return;
+                    }
+                    self.anchors.insert(anchor, (val.clone(), node_count, byte_count));
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
             }
         }
         match self.stack.last_mut() {
@@ -711,7 +916,20 @@ impl BoundedYamlBuilder {
                         entries.insert(key, val);
                     }
                 } else {
-                    *pending_key = Some(yaml_key_to_string(&val));
+                    match yaml_key_to_string(&val) {
+                        Ok(k) => {
+                            let key_bytes = k.len();
+                            if !self.bump_bytes(key_bytes) {
+                                return;
+                            }
+                            if let Some(YamlContainer::Map { pending_key, .. }) = self.stack.last_mut() {
+                                *pending_key = Some(k);
+                            }
+                        }
+                        Err(err) => {
+                            self.error = Some(err);
+                        }
+                    }
                 }
             }
         }
@@ -773,7 +991,7 @@ impl EventReceiver for BoundedYamlBuilder {
                 }
             }
             Event::Scalar(v, style, aid, tag) => {
-                if !self.bump_node(1) {
+                if !self.bump_node(1) || !self.bump_bytes(v.len().max(1)) {
                     return;
                 }
                 let val = parse_yaml_scalar(&v, style, tag.as_ref().map(|t| t.suffix.as_str()));
@@ -791,27 +1009,35 @@ impl EventReceiver for BoundedYamlBuilder {
                     });
                     return;
                 }
-                let Some((anchor_val, anchor_nodes)) = self.anchors.get(&aid) else {
+                let Some((anchor_val, anchor_nodes, anchor_bytes)) = self.anchors.get(&aid) else {
                     self.error = Some(ValidationError::InvalidSchema {
                         message: "YAML alias references an unknown or cyclic anchor".to_owned(),
                     });
                     return;
                 };
-                let added = *anchor_nodes;
-                if self.nodes.saturating_add(added) > self.max_nodes {
+                let added_nodes = *anchor_nodes;
+                let added_bytes = *anchor_bytes;
+                if self.nodes.saturating_add(added_nodes) > self.max_nodes {
                     self.error = Some(ValidationError::LimitExceeded {
                         limit: "max_document_nodes",
                         detail: format!("YAML node count exceeded limit of {}", self.max_nodes),
                     });
                     return;
                 }
+                if self.expanded_bytes.saturating_add(added_bytes) > self.max_bytes {
+                    self.error = Some(ValidationError::LimitExceeded {
+                        limit: "max_document_bytes",
+                        detail: format!("YAML expanded byte budget exceeded limit of {}", self.max_bytes),
+                    });
+                    return;
+                }
                 let remaining_depth = self.max_depth.saturating_sub(self.stack.len());
-                if let Err(e) = count_json_nodes(anchor_val, added, remaining_depth) {
+                if let Err(e) = count_json_nodes(anchor_val, added_nodes, remaining_depth) {
                     self.error = Some(e);
                     return;
                 }
                 let cloned = anchor_val.clone();
-                if !self.bump_node(added) {
+                if !self.bump_node(added_nodes) || !self.bump_bytes(added_bytes) {
                     return;
                 }
                 self.insert_value(cloned, 0);
@@ -820,13 +1046,68 @@ impl EventReceiver for BoundedYamlBuilder {
     }
 }
 
-fn yaml_key_to_string(v: &Value) -> String {
+fn measure_json_value(
+    value: &Value,
+    max_nodes: usize,
+    max_depth: usize,
+) -> Result<(usize, usize), ValidationError> {
+    fn walk(
+        v: &Value,
+        depth: usize,
+        max_depth: usize,
+        nodes: &mut usize,
+        bytes: &mut usize,
+        max_nodes: usize,
+    ) -> Result<(), ValidationError> {
+        if depth > max_depth {
+            return Err(ValidationError::LimitExceeded {
+                limit: "max_json_depth",
+                detail: format!("nesting depth exceeded limit of {max_depth}"),
+            });
+        }
+        *nodes = nodes.saturating_add(1);
+        if *nodes > max_nodes {
+            return Err(ValidationError::LimitExceeded {
+                limit: "max_document_nodes",
+                detail: format!("node count exceeded limit of {max_nodes}"),
+            });
+        }
+        match v {
+            Value::Null | Value::Bool(_) => *bytes = bytes.saturating_add(4),
+            Value::Number(_) => *bytes = bytes.saturating_add(8),
+            Value::String(s) => *bytes = bytes.saturating_add(s.len().max(1)),
+            Value::Array(arr) => {
+                *bytes = bytes.saturating_add(8);
+                for item in arr {
+                    walk(item, depth + 1, max_depth, nodes, bytes, max_nodes)?;
+                }
+            }
+            Value::Object(map) => {
+                *bytes = bytes.saturating_add(8);
+                for (k, val) in map {
+                    *bytes = bytes.saturating_add(k.len().max(1));
+                    walk(val, depth + 1, max_depth, nodes, bytes, max_nodes)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    let mut nodes = 0usize;
+    let mut bytes = 0usize;
+    walk(value, 0, max_depth, &mut nodes, &mut bytes, max_nodes)?;
+    Ok((nodes, bytes))
+}
+
+fn yaml_key_to_string(v: &Value) -> Result<String, ValidationError> {
     match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "null".to_owned(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        other => other.to_string(),
+        Value::String(s) => Ok(s.clone()),
+        Value::Null => Ok("null".to_owned()),
+        Value::Bool(b) => Ok(b.to_string()),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::Array(_) | Value::Object(_) => Err(ValidationError::InvalidSchema {
+            message: "YAML mapping keys must be scalar values".to_owned(),
+        }),
     }
 }
 

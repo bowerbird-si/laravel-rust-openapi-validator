@@ -4,11 +4,12 @@ Learn how `laravel-rust-openapi-validator` loads OpenAPI documents, matches path
 
 ## Loading OpenAPI documents and `$ref` resolution
 
-`ValidatorBuilder` loads OpenAPI 3.0 and 3.1 documents from five sources:
+`ValidatorBuilder` loads OpenAPI 3.0 and 3.1 documents from six sources:
 
 - `from_yaml(yaml)` and `from_json(json)` for in-memory strings (local `#/...` pointers only).
 - `from_yaml_file(path)` and `from_json_file(path)` for local files with relative file `$ref` resolution confined to a canonical root directory (`with_ref_root(dir)`, defaulting to the entry file's parent directory).
 - `from_spec(spec)` for a pre-parsed `OpenApiSpec` (or `spec_from_builder(&doc)` in the adapter crate).
+- `from_spec_factory(closure)` for lazily constructing an `OpenApiSpec` on demand (equivalent to PHP's `setSchemaFactory`).
 
 Remote `$ref` URIs (`http://`, `https://`, `file://`, and scheme-relative `//`) are rejected. Parsed documents can be cached across validator builds with `with_cache(Arc::new(MemorySpecCache::new()), ttl)` and `override_cache_key("my-spec")`.
 
@@ -42,7 +43,8 @@ Supported styles:
 
 - Array items combine with logical **OR**.
 - Keys inside one object combine with logical **AND**.
-- Supported schemes: `type: http` (`scheme: basic` requiring `Authorization: Basic ...`, `scheme: bearer` requiring `Authorization: Bearer ...`, or generic `Authorization` header presence) and `type: apiKey` in `header`, `query`, or `cookie`.
+- Supported schemes: `type: http` (`scheme: basic` requiring `Authorization: Basic ...`, `scheme: bearer` requiring `Authorization: Bearer ...`) and `type: apiKey` in `header`, `query`, or `cookie`.
+- Unsupported HTTP schemes (such as `digest`), malformed `security` declarations, and unsupported scheme types (`oauth2`, `openIdConnect`) fail closed with `ValidationError::InvalidSchema`.
 
 ## Request and response bodies
 
@@ -61,7 +63,7 @@ When a request body or response defines a non-empty `content` map, a `Content-Ty
 
 ## Schema keywords, formats, and error pointers
 
-`SchemaValidator` delegates leaf JSON Schema keywords (`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`) to `laravel-rust-json-schema-core`, runs `pattern` on Rust's linear-time `regex` engine, validates `format: uri` via `laravel-rust-uri-core`, and implements OpenAPI `nullable`, `type` (including OpenAPI 3.1 type arrays and boolean schemas), `readOnly`/`writeOnly` required-property scoping, `required`, `enum`, `items`, `properties`, `additionalProperties`, `allOf`, `anyOf`, `oneOf`, and `not`.
+`SchemaValidator` delegates leaf JSON Schema keywords (`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`) to `laravel-rust-json-schema-core`, runs precompiled `pattern` regexes on Rust's linear-time `regex` engine, validates `format: uri` via `laravel-rust-uri-core`, and implements OpenAPI 3.0 and core 3.1 assertions (`nullable`, `type` strings and 3.1 type arrays, boolean schemas, numeric `exclusiveMinimum`/`exclusiveMaximum`, conjunctive `$ref` sibling keywords, `const`, `readOnly`/`writeOnly` required-property scoping, `required`, `enum`, `items`, `properties`, `additionalProperties`, `allOf`, `anyOf`, `oneOf`, and `not`). Advanced JSON Schema 2020-12 vocabularies beyond this OpenAPI core set (such as `unevaluatedProperties` or `dependentRequired`) are not evaluated.
 
 Built-in formats (`FormatRegistry::with_defaults()`): `byte`, `date`, `date-time`, `email`, `hostname`, `uri`, `uuid`, `ipv4`, `ipv6`, `float`, and `double`. Register custom formats per validator with `FormatRegistry::register_format`.
 

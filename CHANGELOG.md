@@ -8,4 +8,19 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Added
 
-- The package scaffold.
+- Framework-free `laravel-rust-openapi-validator-core` crate porting `league/openapi-psr7-validator` 0.24:
+  - Bounded YAML and JSON loading (`OpenApiSpec`, `ValidatorBuilder`, `from_spec_factory`, `MemorySpecCache` with TTL and capacity eviction) with local `#/...` and directory-confined file `$ref` resolution.
+  - Linear-time `PathFinder` and `OperationAddress` matching with OpenAPI server base-path precedence and concrete-over-parameterized route specificity.
+  - Full parameter deserialization and validation (`path`, `query`, `header`, `cookie`, serialization styles, `explode`, and JSON `content`).
+  - Request and response body validation (`application/*json`, raw unipart, `application/x-www-form-urlencoded`, and RFC 2046 `multipart/*` with `encoding` content types and headers) and response status code matching (exact, `NXX`, `default`).
+  - OpenAPI 3.0 and core 3.1 schema validation (`type` arrays, boolean schemas, numeric `exclusiveMinimum`/`exclusiveMaximum`, conjunctive `$ref` siblings, `const`, `enum`, combinators, `readOnly`/`writeOnly`, and built-in/custom `FormatRegistry`) building on `laravel-rust-json-schema-core` and `laravel-rust-uri-core`.
+  - Structured `ValidationError` and `SchemaError` types with `ValidationAddress`, `BreadCrumb`, RFC 6901 JSON Pointers, and `verbose_message()`.
+  - Security limits (`SecurityLimits`) blocking remote `$ref`s, path/symlink escapes, YAML alias/expanded-byte bombs, ReDoS patterns, unbounded body/multipart/query payloads, and per-message validation step exhaustion.
+  - 137 PHP 8.5 conformance fixtures and 4 `cargo-fuzz` targets.
+- Laravel for Rust 0.3 adapter crate (`laravel-rust-openapi-validator`):
+  - `ValidateOpenApi` async middleware with bounded body streaming (`413` on request overflow, `500` on response overflow), `matched_operation`, fail-closed response-only mode (with opt-in `allow_unmatched_routes`), and redacted warning logs by default.
+  - `OpenApiValidatorConfig`, `OpenApiValidatorServiceProvider`, `spec_from_builder` integration with `laravel-rust-openapi-builder`, and `OpenApiResponseAssert` / `TestResponseOpenApiExt` test helpers (including byte-exact `validate_http_response`).
+
+### Changed
+
+- Documented security-first differences from PHP `league/openapi-psr7-validator` 0.24: no Slim adapter, fail-closed handling of unsupported security schemes (`digest`, `oauth2`, `openIdConnect`), strict RFC 3339 calendar-date validation, linear-time regexes without lookaround/backreferences, and local-only `$ref` resolution.

@@ -202,15 +202,16 @@ impl SchemaValidator {
         self.validate_node_inner(None, 0, data, schema, breadcrumb, 0, &mut steps)
     }
 
-    /// Validates a value against a schema node inside an [`OpenApiSpec`] (resolving `$ref`s).
-    pub(crate) fn validate_in_spec(
+    /// Validates a value against a schema node inside an [`OpenApiSpec`] (resolving `$ref`s),
+    /// charging work against a caller-supplied message-level step counter.
+    pub(crate) fn validate_in_spec_with_budget(
         &self,
         spec: &OpenApiSpec,
         data: &Value,
         schema_node: DocNodeRef<'_>,
         breadcrumb: &BreadCrumb,
+        steps: &mut usize,
     ) -> Result<(), SchemaError> {
-        let mut steps = 0usize;
         self.validate_node_inner(
             Some(spec),
             schema_node.doc_id,
@@ -218,7 +219,7 @@ impl SchemaValidator {
             schema_node.value,
             breadcrumb,
             0,
-            &mut steps,
+            steps,
         )
     }
 
@@ -337,6 +338,27 @@ impl SchemaValidator {
                     breadcrumb: breadcrumb.clone(),
                 });
             }
+            // Null passed the nullable gate; skip type-specific constraints (e.g., minLength on
+            // `type: string, nullable: true`), but still evaluate value-agnostic assertions
+            // (`enum`, `const`, `allOf`, `oneOf`, `anyOf`, `not`).
+            if let Some(enum_val) = schema.get("enum") {
+                self.validate_enum(data, enum_val, breadcrumb)?;
+            }
+            if let Some(const_val) = schema.get("const") {
+                self.validate_const(data, const_val, breadcrumb)?;
+            }
+            if let Some(all_of) = schema.get("allOf") {
+                self.validate_all_of(spec, doc_id, data, all_of, breadcrumb, depth, steps)?;
+            }
+            if let Some(one_of) = schema.get("oneOf") {
+                self.validate_one_of(spec, doc_id, data, one_of, breadcrumb, depth, steps)?;
+            }
+            if let Some(any_of) = schema.get("anyOf") {
+                self.validate_any_of(spec, doc_id, data, any_of, breadcrumb, depth, steps)?;
+            }
+            if let Some(not_schema) = schema.get("not") {
+                self.validate_not(spec, doc_id, data, not_schema, breadcrumb, depth, steps)?;
+            }
             return Ok(());
         }
 
@@ -348,16 +370,19 @@ impl SchemaValidator {
 
         // 3. Leaf JSON Schema keywords delegated to `laravel-rust-json-schema-core`
         //    (plus defensive type checks matching `league/openapi-psr7-validator` 0.24).
-        self.validate_leaf_keywords(data, schema, breadcrumb)?;
+        self.validate_leaf_keywords(spec, data, schema, breadcrumb)?;
 
         // 4. Required properties (respecting `readOnly` / `writeOnly` strategy).
         if let Some(req_val) = schema.get("required") {
             self.validate_required(spec, doc_id, data, schema, req_val, breadcrumb)?;
         }
 
-        // 5. Enum (strict equality).
+        // 5. Enum and OpenAPI 3.1 `const` (exact numeric/value equality).
         if let Some(enum_val) = schema.get("enum") {
             self.validate_enum(data, enum_val, breadcrumb)?;
+        }
+        if let Some(const_val) = schema.get("const") {
+            self.validate_const(data, const_val, breadcrumb)?;
         }
 
         // 6. Array items.
@@ -365,14 +390,14 @@ impl SchemaValidator {
             self.validate_items(spec, doc_id, data, schema, items_schema, breadcrumb, depth, steps)?;
         }
 
-        // 7. Object properties and additionalProperties.
+        // 7. Object properties and additionalProperties (also applies to untyped object schemas).
         let is_object_schema = schema_has_type(schema, "object");
         let has_properties = schema
             .get("properties")
             .and_then(Value::as_object)
             .is_some_and(|m| !m.is_empty());
         let has_additional = schema.contains_key("additionalProperties");
-        if (is_object_schema || (has_properties && data.is_object())) && (has_properties || has_additional) {
+        if (is_object_schema || data.is_object()) && (has_properties || has_additional) {
             self.validate_properties(spec, doc_id, data, schema, breadcrumb, depth, steps)?;
         }
 
@@ -500,6 +525,7 @@ impl SchemaValidator {
 
     fn validate_leaf_keywords(
         &self,
+        spec: Option<&OpenApiSpec>,
         data: &Value,
         schema: &Map<String, Value>,
         breadcrumb: &BreadCrumb,
@@ -595,15 +621,28 @@ impl SchemaValidator {
                     message: "Keyword 'pattern' requires string data".to_owned(),
                 });
             };
-            // Always run linear-time regex with explicit size bounds from SecurityLimits.
-            let compiled = RegexBuilder::new(pat_str)
-                .size_limit(self.limits.max_regex_size_bytes)
-                .dfa_size_limit(self.limits.max_regex_dfa_size_bytes)
-                .build()
-                .map_err(|e| SchemaError::InvalidSchema {
-                    message: format!("Invalid or overly complex regex pattern '{pat_str}': {e}"),
-                })?;
-            if !compiled.is_match(text) {
+            // Use precompiled linear-time regex from the loaded OpenApiSpec when available;
+            // fall back to bounded compilation only for standalone SchemaValidator calls.
+            let matched = if let Some(precompiled) = spec.and_then(|s| s.precompiled_pattern(pat_str)) {
+                match precompiled {
+                    Ok(re) => re.is_match(text),
+                    Err(e) => {
+                        return Err(SchemaError::InvalidSchema {
+                            message: format!("Invalid or overly complex regex pattern '{pat_str}': {e}"),
+                        });
+                    }
+                }
+            } else {
+                let compiled = RegexBuilder::new(pat_str)
+                    .size_limit(self.limits.max_regex_size_bytes)
+                    .dfa_size_limit(self.limits.max_regex_dfa_size_bytes)
+                    .build()
+                    .map_err(|e| SchemaError::InvalidSchema {
+                        message: format!("Invalid or overly complex regex pattern '{pat_str}': {e}"),
+                    })?;
+                compiled.is_match(text)
+            };
+            if !matched {
                 return Err(SchemaError::KeywordMismatch {
                     keyword: "pattern".to_owned(),
                     message: format!("Data does not match pattern '{pat_str}'"),
@@ -774,12 +813,14 @@ impl SchemaValidator {
                         .unwrap_or(raw_prop_schema),
                     None => raw_prop_schema,
                 };
-                let is_read_only = resolved_prop
+                let is_read_only = raw_prop_schema
                     .get("readOnly")
+                    .or_else(|| resolved_prop.get("readOnly"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let is_write_only = resolved_prop
+                let is_write_only = raw_prop_schema
                     .get("writeOnly")
+                    .or_else(|| resolved_prop.get("writeOnly"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
 
@@ -822,6 +863,18 @@ impl SchemaValidator {
                 message: "Value must be present in the enum".to_owned(),
                 breadcrumb: breadcrumb.clone(),
             });
+        }
+        Ok(())
+    }
+
+    fn validate_const(
+        &self,
+        data: &Value,
+        const_val: &Value,
+        breadcrumb: &BreadCrumb,
+    ) -> Result<(), SchemaError> {
+        if !strict_json_eq(data, const_val) {
+            return Err(validate_const_mismatch(breadcrumb));
         }
         Ok(())
     }
@@ -1109,6 +1162,62 @@ fn value_type_name(v: &Value) -> &'static str {
     }
 }
 
+fn validate_const_mismatch(breadcrumb: &BreadCrumb) -> SchemaError {
+    SchemaError::KeywordMismatch {
+        keyword: "const".to_owned(),
+        message: "Value must match the declared const value".to_owned(),
+        breadcrumb: breadcrumb.clone(),
+    }
+}
+
+fn exact_f64_to_i128(f: f64) -> Option<i128> {
+    if !f.is_finite() || f.fract() != 0.0 {
+        return None;
+    }
+    if f == 0.0 {
+        return Some(0);
+    }
+    let bits = f.to_bits();
+    let sign = (bits >> 63) != 0;
+    let raw_exp = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & 0x000f_ffff_ffff_ffff;
+    if raw_exp == 0 || raw_exp == 0x7ff {
+        return None;
+    }
+    let exp = raw_exp - 1023 - 52;
+    let mantissa = (1u128 << 52) | u128::from(frac);
+    let mag: u128 = if exp >= 0 {
+        let shift = exp as u32;
+        if shift >= 75 {
+            return None;
+        }
+        mantissa.checked_shl(shift)?
+    } else {
+        let shift = (-exp) as u32;
+        if shift >= 128 {
+            return None;
+        }
+        let rem_mask = (1u128 << shift) - 1;
+        if (mantissa & rem_mask) != 0 {
+            return None;
+        }
+        mantissa >> shift
+    };
+    if sign {
+        if mag == (1u128 << 127) {
+            Some(i128::MIN)
+        } else if mag < (1u128 << 127) {
+            Some(-(mag as i128))
+        } else {
+            None
+        }
+    } else if mag < (1u128 << 127) {
+        Some(mag as i128)
+    } else {
+        None
+    }
+}
+
 fn strict_json_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(na), Value::Number(nb)) => {
@@ -1118,10 +1227,37 @@ fn strict_json_eq(a: &Value, b: &Value) -> bool {
             if let (Some(ua), Some(ub)) = (na.as_u64(), nb.as_u64()) {
                 return ua == ub;
             }
+            if let (Some(ia), Some(ub)) = (na.as_i64(), nb.as_u64()) {
+                return ia >= 0 && (ia as u64) == ub;
+            }
+            if let (Some(ua), Some(ib)) = (na.as_u64(), nb.as_i64()) {
+                return ib >= 0 && ua == (ib as u64);
+            }
+            if let (Some(ia), Some(fb)) = (na.as_i64(), nb.as_f64()) {
+                return exact_f64_to_i128(fb) == Some(i128::from(ia));
+            }
+            if let (Some(ua), Some(fb)) = (na.as_u64(), nb.as_f64()) {
+                return exact_f64_to_i128(fb) == Some(i128::from(ua));
+            }
+            if let (Some(fa), Some(ib)) = (na.as_f64(), nb.as_i64()) {
+                return exact_f64_to_i128(fa) == Some(i128::from(ib));
+            }
+            if let (Some(fa), Some(ub)) = (na.as_f64(), nb.as_u64()) {
+                return exact_f64_to_i128(fa) == Some(i128::from(ub));
+            }
             match (na.as_f64(), nb.as_f64()) {
                 (Some(fa), Some(fb)) => fa == fb,
                 _ => false,
             }
+        }
+        (Value::Array(aa), Value::Array(ab)) => {
+            aa.len() == ab.len() && aa.iter().zip(ab.iter()).all(|(x, y)| strict_json_eq(x, y))
+        }
+        (Value::Object(oa), Value::Object(ob)) => {
+            oa.len() == ob.len()
+                && oa
+                    .iter()
+                    .all(|(k, va)| ob.get(k).is_some_and(|vb| strict_json_eq(va, vb)))
         }
         _ => a == b,
     }
@@ -1139,7 +1275,10 @@ fn validate_format_byte(s: &str) -> bool {
 }
 
 fn validate_format_date(s: &str) -> bool {
-    let bytes = s.as_bytes();
+    validate_format_date_bytes(s.as_bytes())
+}
+
+fn validate_format_date_bytes(bytes: &[u8]) -> bool {
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
     }
@@ -1159,7 +1298,7 @@ fn validate_format_datetime(s: &str) -> bool {
     if bytes.len() < 20 {
         return false;
     }
-    if !validate_format_date(&s[..10]) {
+    if !validate_format_date_bytes(&bytes[..10]) {
         return false;
     }
     if !matches!(bytes[10], b'T' | b't' | b' ') {

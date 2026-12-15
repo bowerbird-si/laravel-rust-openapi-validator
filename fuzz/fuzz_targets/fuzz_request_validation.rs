@@ -46,6 +46,9 @@ paths:
               properties:
                 name:
                   type: string
+                createdAt:
+                  type: string
+                  format: date-time
                 tags:
                   type: array
                   items:

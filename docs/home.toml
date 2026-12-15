@@ -1,5 +1,5 @@
-tagline = "OpenAPI 3.0 and 3.1 HTTP request and response validation for Laravel for Rust."
-lead = "Validate incoming HTTP requests and outgoing responses against OpenAPI YAML, JSON, or laravel-rust-openapi-builder documents with bounded parsing, local-only $ref resolution, and 137 PHP parity fixtures."
+tagline = "OpenAPI 3.0 and core 3.1 HTTP request and response validation for Laravel for Rust."
+lead = "Validate incoming HTTP requests and outgoing responses against OpenAPI 3.0 and core 3.1 YAML, JSON, or laravel-rust-openapi-builder documents with bounded parsing, local-only $ref resolution, and 137 PHP parity fixtures."
 install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-openapi-validator laravel-rust-openapi-validator"
 
 [[feature]]

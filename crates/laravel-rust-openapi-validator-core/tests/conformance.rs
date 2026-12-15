@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel_rust_openapi_validator_core::{
     CallbackAddress, FormatRegistry, HttpRequest, HttpResponse, HttpServerRequest, MemorySpecCache,
-    OperationAddress, PathFinder, SchemaValidator, UploadedFileInfo, UploadedFileNode, ValidationError,
-    ValidationStrategy, ValidatorBuilder,
+    OpenApiSpec, OperationAddress, PathFinder, SchemaError, SchemaValidator, SpecCache, UploadedFileInfo,
+    UploadedFileNode, ValidationAddress, ValidationError, ValidationStrategy, ValidatorBuilder,
 };
 use serde_json::{Map, Value};
 use tempfile::TempDir;
@@ -159,6 +160,104 @@ fn build_response(data: &Value) -> HttpResponse {
     res
 }
 
+struct CountingCache {
+    inner: MemorySpecCache,
+    hits: AtomicUsize,
+    misses: AtomicUsize,
+    puts: AtomicUsize,
+}
+
+impl CountingCache {
+    fn new() -> Self {
+        Self {
+            inner: MemorySpecCache::new(),
+            hits: AtomicUsize::new(0),
+            misses: AtomicUsize::new(0),
+            puts: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl SpecCache for CountingCache {
+    fn get(&self, key: &str) -> Option<OpenApiSpec> {
+        match self.inner.get(key) {
+            Some(spec) => {
+                self.hits.fetch_add(1, Ordering::SeqCst);
+                Some(spec)
+            }
+            None => {
+                self.misses.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        }
+    }
+
+    fn put(&self, key: &str, spec: OpenApiSpec, ttl: Option<Duration>) {
+        self.puts.fetch_add(1, Ordering::SeqCst);
+        self.inner.put(key, spec, ttl);
+    }
+}
+
+fn assert_address_matches(case_id: &str, err: &ValidationError, expected_addr: &Value) {
+    if let Some(exp_path) = expected_addr.get("path").and_then(Value::as_str) {
+        match err {
+            ValidationError::NoPath { path } => assert_eq!(path, exp_path, "[{case_id}] NoPath path"),
+            ValidationError::NoOperation { path, method } => {
+                assert_eq!(path, exp_path, "[{case_id}] NoOperation path");
+                if let Some(exp_method) = expected_addr.get("method").and_then(Value::as_str) {
+                    assert_eq!(method, exp_method, "[{case_id}] NoOperation method");
+                }
+            }
+            ValidationError::NoResponseCode {
+                path,
+                method,
+                response_code,
+            } => {
+                assert_eq!(path, exp_path, "[{case_id}] NoResponseCode path");
+                if let Some(exp_method) = expected_addr.get("method").and_then(Value::as_str) {
+                    assert_eq!(method, exp_method, "[{case_id}] NoResponseCode method");
+                }
+                if let Some(exp_code) = expected_addr.get("response_code").and_then(Value::as_u64) {
+                    assert_eq!(
+                        *response_code as u64, exp_code,
+                        "[{case_id}] NoResponseCode status"
+                    );
+                }
+            }
+            ValidationError::NoCallback { path, method, .. } => {
+                assert_eq!(path, exp_path, "[{case_id}] NoCallback path");
+                if let Some(exp_method) = expected_addr.get("method").and_then(Value::as_str) {
+                    assert_eq!(method, exp_method, "[{case_id}] NoCallback method");
+                }
+            }
+            _ => {
+                if let Some(addr) = err.address() {
+                    let op = addr.operation();
+                    assert_eq!(op.path(), exp_path, "[{case_id}] address path");
+                    if let Some(exp_method) = expected_addr.get("method").and_then(Value::as_str) {
+                        assert_eq!(op.method(), exp_method, "[{case_id}] address method");
+                    }
+                    if let Some(exp_code) = expected_addr.get("response_code").and_then(Value::as_u64) {
+                        match addr {
+                            ValidationAddress::Response(r) => {
+                                assert_eq!(r.response_code() as u64, exp_code, "[{case_id}] response code");
+                            }
+                            ValidationAddress::CallbackResponse(cr) => {
+                                assert_eq!(
+                                    cr.response_code() as u64,
+                                    exp_code,
+                                    "[{case_id}] cb response code"
+                                );
+                            }
+                            other => panic!("[{case_id}] expected response address, got {other:?}"),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn assert_error_matches(case_id: &str, err: &ValidationError, expected_err: &Value) {
     let exp_class = expected_err.get("class").and_then(Value::as_str).unwrap();
     assert_eq!(
@@ -168,26 +267,99 @@ fn assert_error_matches(case_id: &str, err: &ValidationError, expected_err: &Val
         err.php_class_name()
     );
 
-    // Check deepest schema error cause if PHP recorded one.
+    if let Some(exp_addr) = expected_err.get("address") {
+        assert_address_matches(case_id, err, exp_addr);
+    }
+
+    if let Some(exp_matched) = expected_err.get("matched_addrs").and_then(Value::as_array) {
+        let ValidationError::MultipleOperationsMismatch { matched } = err else {
+            panic!("[{case_id}] expected MultipleOperationsMismatch, got {err:?}");
+        };
+        assert_eq!(
+            matched.len(),
+            exp_matched.len(),
+            "[{case_id}] MultipleOperationsMismatch count"
+        );
+    }
+
+    // Check wrapped middleware inner error class if present.
+    if let Some(inner_cause) = expected_err.get("cause")
+        && let Some(inner_class) = inner_cause.get("class").and_then(Value::as_str)
+    {
+        match err {
+            ValidationError::InvalidServerRequestMessage { source }
+            | ValidationError::InvalidRequestMessage { source }
+            | ValidationError::InvalidResponseMessage { source } => {
+                assert_eq!(
+                    source.php_class_name(),
+                    inner_class,
+                    "[{case_id}] wrapped middleware inner class mismatch"
+                );
+            }
+            _ => {}
+        }
+    }
+
+    // Walk to deepest cause recorded by PHP and assert schema error class, keyword, format,
+    // composition counts, and breadcrumb.
     let mut cur = expected_err;
     while let Some(cause) = cur.get("cause") {
         cur = cause;
     }
-    if let Some(exp_kw) = cur.get("keyword").and_then(Value::as_str) {
-        let actual_se = err.schema_error().unwrap_or_else(|| {
-            panic!("[{case_id}] expected schema error with keyword '{exp_kw}', got {err:?}")
-        });
+
+    let deepest_class = cur.get("class").and_then(Value::as_str).unwrap_or("");
+    let is_schema_class = matches!(
+        deepest_class,
+        "KeywordMismatch"
+            | "TypeMismatch"
+            | "FormatMismatch"
+            | "ContentTypeMismatch"
+            | "NotEnoughValidSchemas"
+            | "TooManyValidSchemas"
+    );
+
+    if is_schema_class {
+        let actual_se = err
+            .schema_error()
+            .unwrap_or_else(|| panic!("[{case_id}] expected schema error '{deepest_class}', got {err:?}"));
         assert_eq!(
-            actual_se.keyword(),
-            Some(exp_kw),
-            "[{case_id}] schema keyword mismatch"
+            actual_se.php_class_name(),
+            deepest_class,
+            "[{case_id}] schema error class mismatch"
         );
-        if let Some(exp_schema_class) = cur.get("class").and_then(Value::as_str) {
+        if let Some(exp_kw) = cur.get("keyword").and_then(Value::as_str) {
             assert_eq!(
-                actual_se.php_class_name(),
-                exp_schema_class,
-                "[{case_id}] schema error class mismatch"
+                actual_se.keyword(),
+                Some(exp_kw),
+                "[{case_id}] schema keyword mismatch"
             );
+        }
+        if let Some(exp_fmt) = cur.get("format").and_then(Value::as_str) {
+            match actual_se {
+                SchemaError::FormatMismatch { format, .. } => {
+                    assert_eq!(format, exp_fmt, "[{case_id}] format mismatch");
+                }
+                other => panic!("[{case_id}] expected FormatMismatch('{exp_fmt}'), got {other:?}"),
+            }
+        }
+        if let Some(exp_inner) = cur.get("inner_count").and_then(Value::as_u64) {
+            match actual_se {
+                SchemaError::NotEnoughValidSchemas { inner, .. } => {
+                    assert_eq!(inner.len() as u64, exp_inner, "[{case_id}] inner_count mismatch");
+                }
+                other => panic!("[{case_id}] expected NotEnoughValidSchemas, got {other:?}"),
+            }
+        }
+        if let Some(exp_valid) = cur.get("valid_count").and_then(Value::as_u64) {
+            match actual_se {
+                SchemaError::TooManyValidSchemas { matched_count, .. } => {
+                    assert_eq!(
+                        *matched_count as u64, exp_valid,
+                        "[{case_id}] valid_count mismatch"
+                    );
+                }
+                other => panic!("[{case_id}] expected TooManyValidSchemas, got {other:?}"),
+            }
         }
         if let Some(exp_bc) = cur.get("breadcrumb").and_then(Value::as_array) {
             let expected_segments: Vec<String> = exp_bc
@@ -206,9 +378,6 @@ fn assert_error_matches(case_id: &str, err: &ValidationError, expected_err: &Val
                 "[{case_id}] breadcrumb mismatch"
             );
         }
-    } else if cur.get("class").and_then(Value::as_str) == Some("ContentTypeMismatch") {
-        let actual_se = err.schema_error().unwrap();
-        assert_eq!(actual_se.php_class_name(), "ContentTypeMismatch");
     }
 }
 
@@ -404,7 +573,7 @@ fn run_group(filename: &str) {
             }
             "cache" => {
                 let (mut builder, _tmp) = build_validator_builder(input.get("spec").unwrap());
-                let cache = Arc::new(MemorySpecCache::new());
+                let cache = Arc::new(CountingCache::new());
                 let ttl = input.get("ttl").and_then(Value::as_u64).map(Duration::from_secs);
                 builder = builder.with_cache(cache.clone(), ttl);
                 if let Some(key) = input.get("cache_key").and_then(Value::as_str) {
@@ -416,8 +585,23 @@ fn run_group(filename: &str) {
                     .validate(&build_server_request(input.get("request").unwrap()))
                     .unwrap();
                 assert_eq!(
-                    cache.len(),
+                    cache.inner.len(),
                     expected["result"]["cached_items"].as_u64().unwrap() as usize
+                );
+                assert_eq!(
+                    cache.misses.load(Ordering::SeqCst),
+                    1,
+                    "[{id}] expected 1 cache miss"
+                );
+                assert_eq!(
+                    cache.puts.load(Ordering::SeqCst),
+                    1,
+                    "[{id}] expected 1 cache put"
+                );
+                assert_eq!(
+                    cache.hits.load(Ordering::SeqCst),
+                    1,
+                    "[{id}] expected 1 cache hit on second build"
                 );
                 assert_eq!(v1.spec().path_templates(), v2.spec().path_templates());
                 assert_eq!(
@@ -485,4 +669,75 @@ fn schema_keywords_match_php_fixtures() {
 #[test]
 fn schema_formats_match_php_fixtures() {
     run_group("schema-formats.json");
+}
+
+#[test]
+fn discriminator_keyword_is_noop_matching_upstream() {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "kind": { "type": "string" }
+        },
+        "discriminator": {
+            "propertyName": "kind",
+            "mapping": {
+                "cat": "#/components/schemas/Cat"
+            }
+        }
+    });
+    let validator = SchemaValidator::new(ValidationStrategy::Response);
+    validator
+        .validate(&serde_json::json!({ "kind": "unknown" }), &schema)
+        .unwrap();
+}
+
+#[test]
+fn validator_builder_from_spec_factory_and_request_no_path_parity() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_clone = Arc::clone(&calls);
+    let cache = Arc::new(CountingCache::new());
+
+    let yaml = r#"
+openapi: 3.0.2
+info:
+  title: Factory API
+  version: 1.0.0
+paths:
+  /books/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: OK
+"#;
+
+    let builder = ValidatorBuilder::new()
+        .from_spec_factory(move || {
+            calls_clone.fetch_add(1, Ordering::SeqCst);
+            OpenApiSpec::from_yaml_str(yaml)
+        })
+        .with_cache(cache.clone(), Some(Duration::from_secs(60)))
+        .override_cache_key("factory-v1");
+
+    let v1 = builder.build_request_validator().unwrap();
+    let v2 = builder.build_request_validator().unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "factory must run once and then hit cache"
+    );
+    assert_eq!(cache.hits.load(Ordering::SeqCst), 1);
+
+    // Valid GET /books/42 matches.
+    let op = v1.validate(&HttpRequest::new("GET", "/books/42")).unwrap();
+    assert_eq!(op.path(), "/books/{id}");
+
+    // Wrong method on concrete templated URL matches upstream PHP RequestValidator -> NoPath.
+    let err = v2.validate(&HttpRequest::new("POST", "/books/42")).unwrap_err();
+    assert_eq!(err.php_class_name(), "NoPath");
 }

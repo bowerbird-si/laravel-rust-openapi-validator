@@ -32,25 +32,63 @@ pub trait SpecCache: Send + Sync {
     fn put(&self, key: &str, spec: OpenApiSpec, ttl: Option<Duration>);
 }
 
-type CacheEntry = (OpenApiSpec, Option<Instant>);
+const DEFAULT_MAX_CACHE_ENTRIES: usize = 64;
 
-/// Thread-safe in-memory implementation of [`SpecCache`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
+struct CacheEntry {
+    spec: OpenApiSpec,
+    expires_at: Option<Instant>,
+    seq: u64,
+}
+
+#[derive(Debug, Default)]
+struct CacheInner {
+    entries: HashMap<String, CacheEntry>,
+    next_seq: u64,
+}
+
+/// Thread-safe, capacity-bounded in-memory implementation of [`SpecCache`].
+///
+/// Expired entries are actively evicted on lookup and insertion, and the oldest entry is evicted
+/// when capacity (`max_entries`, default 64) is reached.
+#[derive(Clone, Debug)]
 pub struct MemorySpecCache {
-    entries: Arc<RwLock<HashMap<String, CacheEntry>>>,
+    inner: Arc<RwLock<CacheInner>>,
+    max_entries: usize,
+}
+
+impl Default for MemorySpecCache {
+    fn default() -> Self {
+        Self::with_max_entries(DEFAULT_MAX_CACHE_ENTRIES)
+    }
 }
 
 impl MemorySpecCache {
-    /// Creates an empty in-memory spec cache.
+    /// Creates an empty in-memory spec cache with the default capacity (64 entries).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates an empty in-memory spec cache bounded to at most `max_entries` entries (minimum 1).
+    #[must_use]
+    pub fn with_max_entries(max_entries: usize) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(CacheInner::default())),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    /// Returns the maximum number of cached specs retained by this cache.
+    #[must_use]
+    pub fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
     /// Returns the number of cached entries currently stored.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.read().map(|g| g.len()).unwrap_or(0)
+        self.inner.read().map(|g| g.entries.len()).unwrap_or(0)
     }
 
     /// Returns `true` if no specs are cached.
@@ -62,23 +100,60 @@ impl MemorySpecCache {
 
 impl SpecCache for MemorySpecCache {
     fn get(&self, key: &str) -> Option<OpenApiSpec> {
-        let guard = self.entries.read().ok()?;
-        let (spec, expires_at) = guard.get(key)?;
-        if let Some(exp) = expires_at
-            && Instant::now() >= *exp
+        let now = Instant::now();
+        let expired = {
+            let guard = self.inner.read().ok()?;
+            let entry = guard.entries.get(key)?;
+            if entry.expires_at.is_some_and(|exp| now >= exp) {
+                true
+            } else {
+                return Some(entry.spec.clone());
+            }
+        };
+        if expired
+            && let Ok(mut guard) = self.inner.write()
+            && let Some(entry) = guard.entries.get(key)
+            && entry.expires_at.is_some_and(|exp| Instant::now() >= exp)
         {
-            return None;
+            guard.entries.remove(key);
         }
-        Some(spec.clone())
+        None
     }
 
     fn put(&self, key: &str, spec: OpenApiSpec, ttl: Option<Duration>) {
-        if let Ok(mut guard) = self.entries.write() {
-            let expires_at = ttl.map(|d| Instant::now() + d);
-            guard.insert(key.to_owned(), (spec, expires_at));
+        if let Ok(mut guard) = self.inner.write() {
+            let now = Instant::now();
+            guard
+                .entries
+                .retain(|_, entry| entry.expires_at.is_none_or(|exp| now < exp));
+
+            if !guard.entries.contains_key(key)
+                && guard.entries.len() >= self.max_entries
+                && let Some(oldest_key) = guard
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.seq)
+                    .map(|(k, _)| k.clone())
+            {
+                guard.entries.remove(&oldest_key);
+            }
+
+            let seq = guard.next_seq;
+            guard.next_seq = guard.next_seq.wrapping_add(1);
+            let expires_at = ttl.map(|d| now + d);
+            guard.entries.insert(
+                key.to_owned(),
+                CacheEntry {
+                    spec,
+                    expires_at,
+                    seq,
+                },
+            );
         }
     }
 }
+
+type SpecFactoryFn = Arc<dyn Fn() -> Result<OpenApiSpec, ValidationError> + Send + Sync>;
 
 #[derive(Clone)]
 enum SpecSource {
@@ -87,6 +162,7 @@ enum SpecSource {
     Json(String),
     JsonFile(PathBuf),
     Precreated(OpenApiSpec),
+    Factory(SpecFactoryFn),
 }
 
 /// Builds request, server request, routed request, response, callback, and middleware validators
@@ -143,6 +219,17 @@ impl ValidatorBuilder {
     #[must_use]
     pub fn from_spec(mut self, spec: OpenApiSpec) -> Self {
         self.source = Some(SpecSource::Precreated(spec));
+        self
+    }
+
+    /// Configures a lazy factory producing an [`OpenApiSpec`] on demand
+    /// (PHP: `ValidatorBuilder::setSchemaFactory`).
+    #[must_use]
+    pub fn from_spec_factory<F>(mut self, factory: F) -> Self
+    where
+        F: Fn() -> Result<OpenApiSpec, ValidationError> + Send + Sync + 'static,
+    {
+        self.source = Some(SpecSource::Factory(Arc::new(factory)));
         self
     }
 
@@ -302,10 +389,9 @@ impl ValidatorBuilder {
                     fnv1a_64(canon.to_string_lossy().as_bytes())
                 ))
             }
-            SpecSource::Precreated(_) => Err(ValidationError::InvalidSchema {
-                message:
-                    "Provide an explicit cache key via override_cache_key() when caching a precreated spec"
-                        .to_owned(),
+            SpecSource::Precreated(_) | SpecSource::Factory(_) => Err(ValidationError::InvalidSchema {
+                message: "Provide an explicit cache key via override_cache_key() when caching a precreated or factory spec"
+                    .to_owned(),
             }),
         }
     }
@@ -317,6 +403,7 @@ impl ValidatorBuilder {
             SpecSource::Json(_) => "json",
             SpecSource::JsonFile(_) => "json_file",
             SpecSource::Precreated(_) => "precreated",
+            SpecSource::Factory(_) => "factory",
         };
         let ref_root = self
             .limits
@@ -348,6 +435,7 @@ impl ValidatorBuilder {
             SpecSource::Json(s) => OpenApiSpec::from_json_str_with_limits(s, self.limits.clone()),
             SpecSource::JsonFile(p) => OpenApiSpec::from_json_file(p, self.limits.clone()),
             SpecSource::Precreated(spec) => Ok(spec.clone()),
+            SpecSource::Factory(factory) => factory(),
         }
     }
 }
@@ -392,11 +480,7 @@ impl ServerRequestValidator {
             });
         }
 
-        let ctx = ValidationContext {
-            spec: &self.spec,
-            formats: &self.formats,
-            limits: &self.limits,
-        };
+        let ctx = ValidationContext::new(&self.spec, &self.formats, &self.limits);
 
         if matches.len() == 1 {
             let addr = matches[0].clone();
@@ -453,11 +537,7 @@ impl RequestValidator {
             });
         }
 
-        let ctx = ValidationContext {
-            spec: &self.spec,
-            formats: &self.formats,
-            limits: &self.limits,
-        };
+        let ctx = ValidationContext::new(&self.spec, &self.formats, &self.limits);
 
         if matches.len() == 1 {
             let addr = matches[0].clone();
@@ -502,11 +582,7 @@ impl RoutedServerRequestValidator {
         address: &OperationAddress,
         request: &HttpServerRequest,
     ) -> Result<(), ValidationError> {
-        let ctx = ValidationContext {
-            spec: &self.spec,
-            formats: &self.formats,
-            limits: &self.limits,
-        };
+        let ctx = ValidationContext::new(&self.spec, &self.formats, &self.limits);
         validate_server_request_parts(&ctx, &ValidationAddress::Operation(address.clone()), request)
     }
 }
@@ -536,11 +612,7 @@ impl ResponseValidator {
         operation: &OperationAddress,
         response: &HttpResponse,
     ) -> Result<(), ValidationError> {
-        let ctx = ValidationContext {
-            spec: &self.spec,
-            formats: &self.formats,
-            limits: &self.limits,
-        };
+        let ctx = ValidationContext::new(&self.spec, &self.formats, &self.limits);
         let resp_addr = ResponseAddress::from_operation(operation.clone(), response.status());
         validate_response_parts(&ctx, &ValidationAddress::Response(resp_addr), response)
     }
@@ -567,11 +639,7 @@ impl CallbackRequestValidator {
     ///
     /// PHP: `CallbackRequestValidator::validate(CallbackAddress $addr, RequestInterface $request)`.
     pub fn validate(&self, callback: &CallbackAddress, request: &HttpRequest) -> Result<(), ValidationError> {
-        let ctx = ValidationContext {
-            spec: &self.spec,
-            formats: &self.formats,
-            limits: &self.limits,
-        };
+        let ctx = ValidationContext::new(&self.spec, &self.formats, &self.limits);
         validate_request_parts(&ctx, &ValidationAddress::Callback(callback.clone()), request)
     }
 }
@@ -601,11 +669,7 @@ impl CallbackResponseValidator {
         callback: &CallbackAddress,
         response: &HttpResponse,
     ) -> Result<(), ValidationError> {
-        let ctx = ValidationContext {
-            spec: &self.spec,
-            formats: &self.formats,
-            limits: &self.limits,
-        };
+        let ctx = ValidationContext::new(&self.spec, &self.formats, &self.limits);
         let cb_resp = CallbackResponseAddress::from_callback(callback.clone(), response.status());
         validate_response_parts(&ctx, &ValidationAddress::CallbackResponse(cb_resp), response)
     }

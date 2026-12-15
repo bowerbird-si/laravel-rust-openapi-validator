@@ -10,9 +10,9 @@ use laravel::axum::body::{Body, HttpBody as _};
 use laravel::http::{Middleware, Next, Request, Response, StatusCode, header};
 use laravel_rust_openapi_builder::OpenApiDocument;
 use laravel_rust_openapi_validator_core::{
-    FormatRegistry, HeaderErrorKind, HttpResponse, HttpServerRequest, OpenApiSpec, OperationAddress,
-    PathFinder, ResponseValidator, SecurityLimits, ServerRequestValidator, ValidationError, ValidatorBuilder,
-    parse_cookie_header,
+    BodyErrorKind, BreadCrumb, FormatRegistry, HeaderErrorKind, HttpResponse, HttpServerRequest, OpenApiSpec,
+    OperationAddress, PathFinder, ResponseValidator, SchemaError, SecurityLimits, ServerRequestValidator,
+    ValidationAddress, ValidationError, ValidatorBuilder, parse_cookie_header,
 };
 use serde_json::json;
 
@@ -50,6 +50,7 @@ pub struct ValidateOpenApi {
     validate_requests: bool,
     validate_responses: bool,
     include_error_details: bool,
+    allow_unmatched_routes: bool,
     limits: SecurityLimits,
     formats: FormatRegistry,
 }
@@ -60,7 +61,7 @@ impl ValidateOpenApi {
     pub fn from_spec(spec: OpenApiSpec) -> Self {
         let limits = spec.limits().clone();
         let formats = FormatRegistry::with_defaults();
-        Self::build_from_parts(spec, limits, formats, true, true, false)
+        Self::build_from_parts(spec, limits, formats, true, true, false, false)
     }
 
     /// Creates middleware from a [`laravel_rust_openapi_builder::OpenApiDocument`].
@@ -117,6 +118,7 @@ impl ValidateOpenApi {
             config.validate_requests,
             config.validate_responses,
             config.include_error_details,
+            false,
         ))
     }
 
@@ -134,11 +136,20 @@ impl ValidateOpenApi {
         self
     }
 
-    /// Controls whether JSON error bodies include schema pointers and verbose details
-    /// (default `false` so internal schema details are not exposed in production).
+    /// Controls whether JSON error bodies and warning logs include verbose schema details
+    /// (default `false` so internal schema details and dynamic response keys are not exposed in production).
     #[must_use]
     pub fn include_error_details(mut self, include: bool) -> Self {
         self.include_error_details = include;
+        self
+    }
+
+    /// Controls whether response-only validation (`validate_requests(false)`) allows routes that
+    /// do not match any operation in the OpenAPI document to pass through unvalidated
+    /// (default `false`: unmatched routes fail closed).
+    #[must_use]
+    pub fn allow_unmatched_routes(mut self, allow: bool) -> Self {
+        self.allow_unmatched_routes = allow;
         self
     }
 
@@ -152,6 +163,7 @@ impl ValidateOpenApi {
             self.validate_requests,
             self.validate_responses,
             self.include_error_details,
+            self.allow_unmatched_routes,
         )
     }
 
@@ -165,6 +177,7 @@ impl ValidateOpenApi {
             self.validate_requests,
             self.validate_responses,
             self.include_error_details,
+            self.allow_unmatched_routes,
         )
     }
 
@@ -181,6 +194,7 @@ impl ValidateOpenApi {
         validate_requests: bool,
         validate_responses: bool,
         include_error_details: bool,
+        allow_unmatched_routes: bool,
     ) -> Self {
         let builder = ValidatorBuilder::new()
             .from_spec(spec.clone())
@@ -202,6 +216,7 @@ impl ValidateOpenApi {
             validate_requests,
             validate_responses,
             include_error_details,
+            allow_unmatched_routes,
             limits,
             formats,
         }
@@ -224,8 +239,41 @@ impl ValidateOpenApi {
         self.json_error_response(status, "Request failed OpenAPI validation", err)
     }
 
-    fn response_error_response(&self, err: &ValidationError) -> Response {
-        tracing::warn!(error = %err.verbose_message(), "response failed OpenAPI validation");
+    fn response_error_response(
+        &self,
+        op: Option<&OperationAddress>,
+        status: Option<u16>,
+        err: &ValidationError,
+    ) -> Response {
+        let op_label = op.map(ToString::to_string);
+        let constraint = schema_constraint_name(err);
+        if self.include_error_details {
+            let mut detail = err.verbose_message();
+            if detail.len() > 512 {
+                let mut end = 512;
+                while !detail.is_char_boundary(end) {
+                    end -= 1;
+                }
+                detail.truncate(end);
+                detail.push_str("...");
+            }
+            tracing::warn!(
+                operation = op_label.as_deref().unwrap_or("<unmatched>"),
+                status = status.unwrap_or(0),
+                error_kind = err.php_class_name(),
+                constraint = constraint.unwrap_or("none"),
+                detail = %detail,
+                "response failed OpenAPI validation"
+            );
+        } else {
+            tracing::warn!(
+                operation = op_label.as_deref().unwrap_or("<unmatched>"),
+                status = status.unwrap_or(0),
+                error_kind = err.php_class_name(),
+                constraint = constraint.unwrap_or("none"),
+                "response failed OpenAPI validation"
+            );
+        }
         self.json_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Response failed OpenAPI validation",
@@ -266,7 +314,7 @@ impl Middleware for ValidateOpenApi {
             let body = std::mem::take(http_req.body_mut());
             let bytes = match read_body_bounded(body, self.limits.max_body_bytes).await {
                 Ok(b) => b,
-                Err(status) => {
+                Err(BodyReadError::TooLarge) => {
                     let err = ValidationError::LimitExceeded {
                         limit: "max_body_bytes",
                         detail: format!(
@@ -274,19 +322,56 @@ impl Middleware for ValidateOpenApi {
                             self.limits.max_body_bytes
                         ),
                     };
-                    return Ok(self.json_error_response(status, "Request failed OpenAPI validation", &err));
+                    return Ok(self.json_error_response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "Request failed OpenAPI validation",
+                        &err,
+                    ));
+                }
+                Err(BodyReadError::UnsupportedTrailers) => {
+                    let err = ValidationError::InvalidBody {
+                        address: Box::new(ValidationAddress::Operation(OperationAddress::new(&uri, &method))),
+                        content_type: String::new(),
+                        part: None,
+                        kind: BodyErrorKind::InvalidMultipart {
+                            message: "HTTP trailers are not supported by OpenAPI body validation".to_owned(),
+                        },
+                    };
+                    return Ok(self.request_error_response(&err));
+                }
+                Err(BodyReadError::StreamError) => {
+                    let err = ValidationError::InvalidBody {
+                        address: Box::new(ValidationAddress::Operation(OperationAddress::new(&uri, &method))),
+                        content_type: String::new(),
+                        part: None,
+                        kind: BodyErrorKind::InvalidMultipart {
+                            message: "Failed to read request body stream".to_owned(),
+                        },
+                    };
+                    return Ok(self.request_error_response(&err));
                 }
             };
 
             let mut core_req = HttpServerRequest::new(method.clone(), uri.clone());
             let mut cookie_headers = Vec::new();
             for (name, val) in http_req.headers() {
-                if let Ok(s) = val.to_str() {
-                    if name.as_str().eq_ignore_ascii_case("cookie") {
-                        cookie_headers.push(s.to_owned());
-                    }
-                    core_req = core_req.header(name.as_str().to_owned(), s.to_owned());
+                let Ok(s) = val.to_str() else {
+                    let err = ValidationError::InvalidHeaders {
+                        address: Box::new(ValidationAddress::Operation(OperationAddress::new(&uri, &method))),
+                        header: name.as_str().to_owned(),
+                        part: None,
+                        kind: HeaderErrorKind::SchemaMismatch(Box::new(SchemaError::KeywordMismatch {
+                            keyword: "header".to_owned(),
+                            message: "Header value contains non-ASCII or unrepresentable bytes".to_owned(),
+                            breadcrumb: BreadCrumb::new(),
+                        })),
+                    };
+                    return Ok(self.request_error_response(&err));
+                };
+                if name.as_str().eq_ignore_ascii_case("cookie") {
+                    cookie_headers.push(s.to_owned());
                 }
+                core_req = core_req.header(name.as_str().to_owned(), s.to_owned());
             }
             if !cookie_headers.is_empty() {
                 let refs: Vec<&str> = cookie_headers.iter().map(String::as_str).collect();
@@ -307,11 +392,31 @@ impl Middleware for ValidateOpenApi {
             *http_req.body_mut() = Body::from(bytes);
         } else if self.validate_responses {
             let finder = PathFinder::new(&self.spec, &uri, &method);
-            if let Ok(matches) = finder.search()
-                && let Some(first) = matches.into_iter().next()
-            {
-                http_req.extensions_mut().insert(first.clone());
-                matched_op = Some(first);
+            let matches = match finder.search() {
+                Ok(m) => m,
+                Err(err) => {
+                    return Ok(self.response_error_response(None, None, &err));
+                }
+            };
+            match matches.len() {
+                0 => {
+                    if !self.allow_unmatched_routes {
+                        let err = ValidationError::NoOperation {
+                            path: finder.path().to_owned(),
+                            method: finder.method().to_owned(),
+                        };
+                        return Ok(self.response_error_response(None, None, &err));
+                    }
+                }
+                1 => {
+                    let op = matches.into_iter().next().unwrap_or_else(|| unreachable!());
+                    http_req.extensions_mut().insert(op.clone());
+                    matched_op = Some(op);
+                }
+                _ => {
+                    let err = ValidationError::MultipleOperationsMismatch { matched: matches };
+                    return Ok(self.response_error_response(None, None, &err));
+                }
             }
         }
 
@@ -330,7 +435,7 @@ impl Middleware for ValidateOpenApi {
         let body = std::mem::take(http_res.body_mut());
         let bytes = match read_body_bounded(body, self.limits.max_body_bytes).await {
             Ok(b) => b,
-            Err(_) => {
+            Err(BodyReadError::TooLarge) => {
                 let err = ValidationError::LimitExceeded {
                     limit: "max_body_bytes",
                     detail: format!(
@@ -338,20 +443,54 @@ impl Middleware for ValidateOpenApi {
                         self.limits.max_body_bytes
                     ),
                 };
-                return Ok(self.response_error_response(&err));
+                return Ok(self.response_error_response(Some(&op), Some(status), &err));
+            }
+            Err(BodyReadError::UnsupportedTrailers) => {
+                let err = ValidationError::InvalidBody {
+                    address: Box::new(ValidationAddress::Operation(op.clone())),
+                    content_type: String::new(),
+                    part: None,
+                    kind: BodyErrorKind::InvalidMultipart {
+                        message: "HTTP response trailers are not supported by OpenAPI validation".to_owned(),
+                    },
+                };
+                return Ok(self.response_error_response(Some(&op), Some(status), &err));
+            }
+            Err(BodyReadError::StreamError) => {
+                let err = ValidationError::InvalidBody {
+                    address: Box::new(ValidationAddress::Operation(op.clone())),
+                    content_type: String::new(),
+                    part: None,
+                    kind: BodyErrorKind::InvalidMultipart {
+                        message: "Failed to read response body stream".to_owned(),
+                    },
+                };
+                return Ok(self.response_error_response(Some(&op), Some(status), &err));
             }
         };
 
         let mut core_res = HttpResponse::new(status);
         for (name, val) in http_res.headers() {
-            if let Ok(s) = val.to_str() {
-                core_res = core_res.header(name.as_str().to_owned(), s.to_owned());
-            }
+            let Ok(s) = val.to_str() else {
+                let err = ValidationError::InvalidHeaders {
+                    address: Box::new(ValidationAddress::Operation(op.clone())),
+                    header: name.as_str().to_owned(),
+                    part: None,
+                    kind: HeaderErrorKind::SchemaMismatch(Box::new(SchemaError::KeywordMismatch {
+                        keyword: "header".to_owned(),
+                        message: "Response header value contains non-ASCII or unrepresentable bytes"
+                            .to_owned(),
+                        breadcrumb: BreadCrumb::new(),
+                    })),
+                };
+                return Ok(self.response_error_response(Some(&op), Some(status), &err));
+            };
+            core_res = core_res.header(name.as_str().to_owned(), s.to_owned());
         }
         core_res = core_res.body(bytes.clone());
 
         if let Err(err) = self.response_validator.validate(&op, &core_res) {
-            return Ok(self.response_error_response(&err));
+            return Ok(self.response_error_response(Some(&op), Some(status), &err));
         }
 
         *http_res.body_mut() = Body::from(bytes);
@@ -365,17 +504,38 @@ pub fn matched_operation(request: &Request) -> Option<&OperationAddress> {
     request.extension::<OperationAddress>()
 }
 
-async fn read_body_bounded(mut body: Body, max_bytes: usize) -> Result<Vec<u8>, StatusCode> {
+enum BodyReadError {
+    TooLarge,
+    UnsupportedTrailers,
+    StreamError,
+}
+
+async fn read_body_bounded(mut body: Body, max_bytes: usize) -> Result<Vec<u8>, BodyReadError> {
     let mut bytes = Vec::new();
     while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-        let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
+        let frame = frame.map_err(|_| BodyReadError::StreamError)?;
         let Ok(chunk) = frame.into_data() else {
-            continue;
+            return Err(BodyReadError::UnsupportedTrailers);
         };
         if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            return Err(BodyReadError::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+fn schema_constraint_name(err: &ValidationError) -> Option<&str> {
+    match err.schema_error()? {
+        SchemaError::KeywordMismatch { keyword, .. } => Some(keyword.as_str()),
+        SchemaError::FormatMismatch { format, .. } => Some(format.as_str()),
+        SchemaError::TypeMismatch { .. } => Some("type"),
+        SchemaError::ContentTypeMismatch { .. } => Some("content"),
+        SchemaError::NotEnoughValidSchemas { .. } | SchemaError::TooManyValidSchemas { .. } => {
+            Some("composition")
+        }
+        SchemaError::InvalidSchema { .. } => Some("schema"),
+        SchemaError::LimitExceeded { limit, .. } => Some(limit),
+        _ => None,
+    }
 }

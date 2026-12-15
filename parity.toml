@@ -95,6 +95,15 @@ tests = [
 ]
 
 [[ability]]
+id = "builder.set_schema_factory"
+upstream = "ValidatorBuilder::setSchemaFactory(SchemaFactory $factory)"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::validator_builder_from_spec_factory_and_request_no_path_parity",
+]
+
+[[ability]]
 id = "builder.cache"
 upstream = "ValidatorBuilder::setCache(CacheItemPoolInterface $cache, ?int $ttl) and overrideCacheKey(string $key)"
 status = "covered"
@@ -375,7 +384,7 @@ tests = [
 
 [[ability]]
 id = "security.http_basic_and_bearer"
-upstream = "SecurityValidator HTTP security schemes (basic, bearer, generic Authorization header)"
+upstream = "SecurityValidator HTTP basic and bearer security schemes"
 status = "covered"
 core = true
 tests = [
@@ -383,6 +392,16 @@ tests = [
   "conformance/fixtures/security.json#security-http-bearer-valid",
   "conformance/fixtures/security.json#security-http-bearer-wrong-prefix",
   "conformance/fixtures/security.json#security-http-basic-valid",
+]
+
+[[ability]]
+id = "security.unsupported_schemes"
+upstream = "SecurityValidator fallback for non-basic/bearer HTTP schemes (e.g. digest) and unsupported scheme types (oauth2, openIdConnect) in OR security arrays"
+status = "diverged"
+core = false
+reason = "Security-first fail-closed divergence: unsupported HTTP schemes (such as digest), unsupported apiKey.in values, and unsupported security scheme types (oauth2, openIdConnect) return InvalidSchema instead of accepting any Authorization header or silently falling through to an anonymous {} branch."
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::fails_closed_on_unsupported_security_schemes",
 ]
 
 [[ability]]
@@ -646,7 +665,7 @@ upstream = "Discriminator keyword (stub no-op in upstream 0.24)"
 status = "covered"
 core = false
 tests = [
-  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::discriminator_keyword_is_noop_matching_upstream",
 ]
 
 # ---------------------------------------------------------------------------

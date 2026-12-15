@@ -2,6 +2,7 @@
 //!
 //! PHP equivalents: `League\OpenAPIValidation\PSR7\Validators\*`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use laravel_rust_json_schema_core::parse_json_bounded;
@@ -24,9 +25,23 @@ pub(crate) struct ValidationContext<'a> {
     pub(crate) spec: &'a OpenApiSpec,
     pub(crate) formats: &'a FormatRegistry,
     pub(crate) limits: &'a SecurityLimits,
+    steps: Cell<usize>,
 }
 
 impl<'a> ValidationContext<'a> {
+    pub(crate) fn new(
+        spec: &'a OpenApiSpec,
+        formats: &'a FormatRegistry,
+        limits: &'a SecurityLimits,
+    ) -> Self {
+        Self {
+            spec,
+            formats,
+            limits,
+            steps: Cell::new(0),
+        }
+    }
+
     pub(crate) fn finder(&self) -> SpecFinder<'a> {
         SpecFinder::new(self.spec)
     }
@@ -35,6 +50,21 @@ impl<'a> ValidationContext<'a> {
         SchemaValidator::new(strategy)
             .with_formats(self.formats.clone())
             .with_limits(self.limits.clone())
+    }
+
+    /// Validates a schema node while charging steps against the shared per-message step budget.
+    pub(crate) fn validate_schema(
+        &self,
+        validator: &SchemaValidator,
+        data: &Value,
+        schema_node: DocNodeRef<'_>,
+        breadcrumb: &BreadCrumb,
+    ) -> Result<(), SchemaError> {
+        let mut steps = self.steps.get();
+        let res =
+            validator.validate_in_spec_with_budget(self.spec, data, schema_node, breadcrumb, &mut steps);
+        self.steps.set(steps);
+        res
     }
 }
 
@@ -139,8 +169,7 @@ fn validate_headers(
             let deserialized = param
                 .deserialize(&Value::String(val.to_owned()), ctx.limits)
                 .map_err(|e| map_header_schema_err(addr, &header_name, None, e))?;
-            validator
-                .validate_in_spec(ctx.spec, &deserialized, param.schema_node(), &BreadCrumb::new())
+            ctx.validate_schema(&validator, &deserialized, param.schema_node(), &BreadCrumb::new())
                 .map_err(|e| map_header_schema_err(addr, &header_name, None, e))?;
         }
     }
@@ -194,8 +223,7 @@ fn validate_request_cookies(
         let deserialized = param
             .deserialize(&Value::String(val.clone()), ctx.limits)
             .map_err(|e| map_param_schema_err(addr, name, ParamKind::Cookie, e))?;
-        validator
-            .validate_in_spec(ctx.spec, &deserialized, param.schema_node(), &BreadCrumb::new())
+        ctx.validate_schema(&validator, &deserialized, param.schema_node(), &BreadCrumb::new())
             .map_err(|e| map_param_schema_err(addr, name, ParamKind::Cookie, e))?;
     }
 
@@ -285,14 +313,13 @@ fn validate_param_map(
         let deserialized = param
             .deserialize(val, ctx.limits)
             .map_err(|e| map_param_schema_err(addr, name, kind, e))?;
-        validator
-            .validate_in_spec(
-                ctx.spec,
-                &deserialized,
-                param.schema_node(),
-                &BreadCrumb::root_key(name),
-            )
-            .map_err(|e| map_param_schema_err(addr, name, kind, e))?;
+        ctx.validate_schema(
+            &validator,
+            &deserialized,
+            param.schema_node(),
+            &BreadCrumb::root_key(name),
+        )
+        .map_err(|e| map_param_schema_err(addr, name, kind, e))?;
     }
 
     Ok(())
@@ -579,11 +606,8 @@ fn validate_body(
     server_req: Option<&HttpServerRequest>,
     strategy: ValidationStrategy,
 ) -> Result<(), ValidationError> {
-    let media_type_specs = ctx.finder().find_body_content_specs(addr)?;
-    if media_type_specs.is_empty() {
-        return Ok(());
-    }
-
+    // Enforce the body size cap before content lookup so undeclared/empty-content routes
+    // cannot bypass `max_body_bytes` during direct core validation.
     if body.len() > ctx.limits.max_body_bytes {
         return Err(ValidationError::LimitExceeded {
             limit: "max_body_bytes",
@@ -593,6 +617,11 @@ fn validate_body(
                 ctx.limits.max_body_bytes
             ),
         });
+    }
+
+    let media_type_specs = ctx.finder().find_body_content_specs(addr)?;
+    if media_type_specs.is_empty() {
+        return Ok(());
     }
 
     let raw_content_type = headers
@@ -632,10 +661,13 @@ fn validate_body(
     let Some(raw_schema) = mt_node.value.get("schema") else {
         return Ok(());
     };
-    let schema_node = ctx.spec.resolve_node(DocNodeRef {
+    let raw_schema_node = DocNodeRef {
         doc_id: mt_node.doc_id,
         value: raw_schema,
-    })?;
+    };
+    // Verify `$ref` chain integrity up front while retaining `raw_schema_node` so OpenAPI 3.1
+    // sibling keywords alongside a top-level `$ref` are evaluated conjunctively.
+    let resolved_schema_node = ctx.spec.resolve_node(raw_schema_node)?;
 
     let lower_ct = content_type.to_ascii_lowercase();
     if lower_ct.starts_with("multipart/") {
@@ -643,7 +675,8 @@ fn validate_body(
             ctx,
             addr,
             mt_node,
-            schema_node,
+            raw_schema_node,
+            resolved_schema_node,
             full_ct,
             content_type,
             body,
@@ -651,9 +684,17 @@ fn validate_body(
             strategy,
         )
     } else if lower_ct == "application/x-www-form-urlencoded" {
-        validate_form_urlencoded_body(ctx, addr, schema_node, content_type, body, strategy)
+        validate_form_urlencoded_body(
+            ctx,
+            addr,
+            raw_schema_node,
+            resolved_schema_node,
+            content_type,
+            body,
+            strategy,
+        )
     } else {
-        validate_unipart_body(ctx, addr, schema_node, content_type, body, strategy)
+        validate_unipart_body(ctx, addr, raw_schema_node, content_type, body, strategy)
     }
 }
 
@@ -703,33 +744,34 @@ fn validate_unipart_body(
         Value::String(String::from_utf8_lossy(body).into_owned())
     };
 
-    ctx.schema_validator(strategy)
-        .validate_in_spec(ctx.spec, &body_value, schema_node, &BreadCrumb::new())
+    let validator = ctx.schema_validator(strategy);
+    ctx.validate_schema(&validator, &body_value, schema_node, &BreadCrumb::new())
         .map_err(|e| map_body_schema_err(addr, content_type, None, e))
 }
 
 fn validate_form_urlencoded_body(
     ctx: &ValidationContext<'_>,
     addr: &ValidationAddress,
-    schema_node: DocNodeRef<'_>,
+    raw_schema_node: DocNodeRef<'_>,
+    resolved_schema_node: DocNodeRef<'_>,
     content_type: &str,
     body: &[u8],
     strategy: ValidationStrategy,
 ) -> Result<(), ValidationError> {
-    ensure_object_schema(schema_node.value)?;
+    ensure_object_schema(resolved_schema_node.value)?;
     let text = String::from_utf8_lossy(body);
     let parsed = parse_query_string(&text, ctx.limits)?;
-    let deserialized = deserialize_body_object(ctx, parsed, schema_node)
+    let deserialized = deserialize_body_object(ctx, parsed, resolved_schema_node)
         .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
 
-    ctx.schema_validator(strategy)
-        .validate_in_spec(
-            ctx.spec,
-            &Value::Object(deserialized),
-            schema_node,
-            &BreadCrumb::new(),
-        )
-        .map_err(|e| map_body_schema_err(addr, content_type, None, e))
+    let validator = ctx.schema_validator(strategy);
+    ctx.validate_schema(
+        &validator,
+        &Value::Object(deserialized),
+        raw_schema_node,
+        &BreadCrumb::new(),
+    )
+    .map_err(|e| map_body_schema_err(addr, content_type, None, e))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -737,21 +779,23 @@ fn validate_multipart_body(
     ctx: &ValidationContext<'_>,
     addr: &ValidationAddress,
     mt_node: DocNodeRef<'_>,
-    schema_node: DocNodeRef<'_>,
+    raw_schema_node: DocNodeRef<'_>,
+    resolved_schema_node: DocNodeRef<'_>,
     full_ct: &str,
     content_type: &str,
     body: &[u8],
     server_req: Option<&HttpServerRequest>,
     strategy: ValidationStrategy,
 ) -> Result<(), ValidationError> {
-    ensure_object_schema(schema_node.value)?;
+    ensure_object_schema(resolved_schema_node.value)?;
 
     if !body.is_empty() {
         return validate_plain_multipart(
             ctx,
             addr,
             mt_node,
-            schema_node,
+            raw_schema_node,
+            resolved_schema_node,
             full_ct,
             content_type,
             body,
@@ -764,14 +808,14 @@ fn validate_multipart_body(
         for (name, file_node) in req.files() {
             combined.insert(name.clone(), normalize_uploaded_file_node(file_node));
         }
-        ctx.schema_validator(strategy)
-            .validate_in_spec(
-                ctx.spec,
-                &Value::Object(combined),
-                schema_node,
-                &BreadCrumb::new(),
-            )
-            .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
+        let validator = ctx.schema_validator(strategy);
+        ctx.validate_schema(
+            &validator,
+            &Value::Object(combined),
+            raw_schema_node,
+            &BreadCrumb::new(),
+        )
+        .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
     }
 
     Ok(())
@@ -782,7 +826,8 @@ fn validate_plain_multipart(
     ctx: &ValidationContext<'_>,
     addr: &ValidationAddress,
     mt_node: DocNodeRef<'_>,
-    schema_node: DocNodeRef<'_>,
+    raw_schema_node: DocNodeRef<'_>,
+    resolved_schema_node: DocNodeRef<'_>,
     full_ct: &str,
     content_type: &str,
     body: &[u8],
@@ -833,22 +878,24 @@ fn validate_plain_multipart(
         data_map.insert(key, part_val);
     }
 
-    let deserialized = deserialize_body_object(ctx, data_map, schema_node)
+    let deserialized = deserialize_body_object(ctx, data_map, resolved_schema_node)
         .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
 
     let validator = ctx.schema_validator(strategy);
-    validator
-        .validate_in_spec(
-            ctx.spec,
-            &Value::Object(deserialized),
-            schema_node,
-            &BreadCrumb::new(),
-        )
-        .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
+    ctx.validate_schema(
+        &validator,
+        &Value::Object(deserialized),
+        raw_schema_node,
+        &BreadCrumb::new(),
+    )
+    .map_err(|e| map_body_schema_err(addr, content_type, None, e))?;
 
     // Validate `encoding` rules (part content types and part headers).
     if let Some(encodings) = mt_node.value.get("encoding").and_then(Value::as_object) {
-        let props = schema_node.value.get("properties").and_then(Value::as_object);
+        let props = resolved_schema_node
+            .value
+            .get("properties")
+            .and_then(Value::as_object);
         for (part_name, raw_encoding) in encodings {
             let enc_node = ctx.spec.resolve_node(DocNodeRef {
                 doc_id: mt_node.doc_id,
@@ -862,11 +909,11 @@ fn validate_plain_multipart(
             let part_schema_node = props.and_then(|p| p.get(part_name)).map(|raw_ps| {
                 ctx.spec
                     .resolve_node(DocNodeRef {
-                        doc_id: schema_node.doc_id,
+                        doc_id: resolved_schema_node.doc_id,
                         value: raw_ps,
                     })
                     .unwrap_or(DocNodeRef {
-                        doc_id: schema_node.doc_id,
+                        doc_id: resolved_schema_node.doc_id,
                         value: raw_ps,
                     })
             });
@@ -910,14 +957,13 @@ fn validate_plain_multipart(
                         let deserialized_hdr = param
                             .deserialize(&Value::String(actual_val.to_owned()), ctx.limits)
                             .map_err(|e| map_header_schema_err(addr, hdr_name, Some(part_name), e))?;
-                        validator
-                            .validate_in_spec(
-                                ctx.spec,
-                                &deserialized_hdr,
-                                param.schema_node(),
-                                &BreadCrumb::new(),
-                            )
-                            .map_err(|e| map_header_schema_err(addr, hdr_name, Some(part_name), e))?;
+                        ctx.validate_schema(
+                            &validator,
+                            &deserialized_hdr,
+                            param.schema_node(),
+                            &BreadCrumb::new(),
+                        )
+                        .map_err(|e| map_header_schema_err(addr, hdr_name, Some(part_name), e))?;
                     }
                 }
             }
@@ -1129,6 +1175,100 @@ fn extract_multipart_boundary(content_type: &str) -> Option<String> {
     None
 }
 
+struct MultipartDelimiter {
+    line_start: usize,
+    is_closing: bool,
+    next_part_start: usize,
+}
+
+fn is_valid_rfc2046_boundary(boundary: &str) -> bool {
+    let bytes = boundary.as_bytes();
+    if bytes.is_empty() || bytes.len() > 70 {
+        return false;
+    }
+    if bytes.last() == Some(&b' ') {
+        return false;
+    }
+    bytes.iter().all(|&b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b' ' | b'\'' | b'(' | b')' | b'+' | b'_' | b',' | b'-' | b'.' | b'/' | b':' | b'=' | b'?'
+            )
+    })
+}
+
+fn find_multipart_delimiter(
+    body: &[u8],
+    from: usize,
+    delimiter: &[u8],
+    allow_at_zero: bool,
+) -> Option<MultipartDelimiter> {
+    let mut search_pos = from;
+    while search_pos + delimiter.len() <= body.len() {
+        let rel = find_bytes(&body[search_pos..], delimiter)?;
+        let pos = search_pos + rel;
+
+        // Per RFC 2046 §5.1.1, a boundary delimiter MUST begin on a new line (or byte 0 for the
+        // opening delimiter). Delimiter text appearing mid-line inside part data is ignored.
+        let line_start = if pos == 0 {
+            if !allow_at_zero {
+                search_pos = pos + 1;
+                continue;
+            }
+            0
+        } else if pos >= 2 && &body[pos - 2..pos] == b"\r\n" {
+            pos - 2
+        } else if body[pos - 1] == b'\n' {
+            pos - 1
+        } else {
+            search_pos = pos + 1;
+            continue;
+        };
+
+        let after = pos + delimiter.len();
+        if body[after..].starts_with(b"--") {
+            let mut tail = after + 2;
+            while tail < body.len() && matches!(body[tail], b' ' | b'\t') {
+                tail += 1;
+            }
+            let valid_end =
+                tail == body.len() || body[tail..].starts_with(b"\r\n") || body[tail..].starts_with(b"\n");
+            if valid_end {
+                return Some(MultipartDelimiter {
+                    line_start,
+                    is_closing: true,
+                    next_part_start: tail,
+                });
+            }
+            search_pos = pos + 1;
+            continue;
+        }
+
+        let mut tail = after;
+        while tail < body.len() && matches!(body[tail], b' ' | b'\t') {
+            tail += 1;
+        }
+        if body[tail..].starts_with(b"\r\n") {
+            return Some(MultipartDelimiter {
+                line_start,
+                is_closing: false,
+                next_part_start: tail + 2,
+            });
+        }
+        if body[tail..].starts_with(b"\n") {
+            return Some(MultipartDelimiter {
+                line_start,
+                is_closing: false,
+                next_part_start: tail + 1,
+            });
+        }
+
+        search_pos = pos + 1;
+    }
+    None
+}
+
 fn parse_multipart_parts(
     body: &[u8],
     boundary: &str,
@@ -1145,32 +1285,26 @@ fn parse_multipart_parts(
         });
     }
 
+    if !is_valid_rfc2046_boundary(boundary) {
+        return Err(ValidationError::InvalidSchema {
+            message: "Invalid RFC 2046 multipart boundary parameter".to_owned(),
+        });
+    }
+
     let delimiter = format!("--{boundary}").into_bytes();
     let mut parts = Vec::new();
 
-    let Some(first_pos) = find_bytes(body, &delimiter) else {
+    let Some(first) = find_multipart_delimiter(body, 0, &delimiter, true) else {
         return Err(ValidationError::InvalidSchema {
             message: "Multipart boundary not found in body".to_owned(),
         });
     };
+    if first.is_closing {
+        return Ok(parts);
+    }
 
-    let mut cursor = first_pos + delimiter.len();
-    while cursor < body.len() {
-        // Closing delimiter `--boundary--`.
-        if body[cursor..].starts_with(b"--") {
-            break;
-        }
-        // Skip CRLF or LF immediately following the boundary line.
-        if body[cursor..].starts_with(b"\r\n") {
-            cursor += 2;
-        } else if body[cursor..].starts_with(b"\n") {
-            cursor += 1;
-        } else {
-            return Err(ValidationError::InvalidSchema {
-                message: "Malformed multipart boundary terminator".to_owned(),
-            });
-        }
-
+    let mut cursor = first.next_part_start;
+    loop {
         if parts.len() >= limits.max_multipart_parts {
             return Err(ValidationError::LimitExceeded {
                 limit: "max_multipart_parts",
@@ -1181,19 +1315,13 @@ fn parse_multipart_parts(
             });
         }
 
-        let Some(rel_next) = find_bytes(&body[cursor..], &delimiter) else {
+        let Some(next) = find_multipart_delimiter(body, cursor, &delimiter, false) else {
             return Err(ValidationError::InvalidSchema {
-                message: "Unterminated multipart part".to_owned(),
+                message: "Unterminated multipart message (missing closing boundary delimiter)".to_owned(),
             });
         };
 
-        let mut part_slice = &body[cursor..cursor + rel_next];
-        // Strip the CRLF/LF preceding the next boundary delimiter.
-        if part_slice.ends_with(b"\r\n") {
-            part_slice = &part_slice[..part_slice.len() - 2];
-        } else if part_slice.ends_with(b"\n") {
-            part_slice = &part_slice[..part_slice.len() - 1];
-        }
+        let part_slice = &body[cursor..next.line_start];
 
         let (hdr_bytes, body_bytes) = if let Some(idx) = find_bytes(part_slice, b"\r\n\r\n") {
             (&part_slice[..idx], &part_slice[idx + 4..])
@@ -1205,7 +1333,9 @@ fn parse_multipart_parts(
             });
         };
 
-        let hdr_str = String::from_utf8_lossy(hdr_bytes);
+        let hdr_str = std::str::from_utf8(hdr_bytes).map_err(|_| ValidationError::InvalidSchema {
+            message: "Multipart part headers must be valid UTF-8".to_owned(),
+        })?;
         let mut headers = Vec::new();
         for line in hdr_str.lines() {
             let line = line.trim_end_matches('\r');
@@ -1221,9 +1351,12 @@ fn parse_multipart_parts(
                     ),
                 });
             }
-            if let Some((k, v)) = line.split_once(':') {
-                headers.push((k.trim().to_owned(), v.trim().to_owned()));
-            }
+            let Some((k, v)) = line.split_once(':') else {
+                return Err(ValidationError::InvalidSchema {
+                    message: "Malformed multipart part header line".to_owned(),
+                });
+            };
+            headers.push((k.trim().to_owned(), v.trim().to_owned()));
         }
 
         let name = headers
@@ -1237,7 +1370,10 @@ fn parse_multipart_parts(
             body: body_bytes.to_vec(),
         });
 
-        cursor = cursor + rel_next + delimiter.len();
+        if next.is_closing {
+            break;
+        }
+        cursor = next.next_part_start;
     }
 
     Ok(parts)

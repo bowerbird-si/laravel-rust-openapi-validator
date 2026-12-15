@@ -2,12 +2,16 @@
 //!
 //! PHP equivalents: `League\OpenAPIValidation\PSR7\PathFinder` and `SpecFinder`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use laravel_rust_uri_core::uri_string;
 use serde_json::Value;
 
-use crate::address::{CallbackAddress, OperationAddress, ValidationAddress, compile_path_template};
+use crate::address::{
+    CallbackAddress, OperationAddress, ValidationAddress, compile_path_template,
+    count_exact_match_parts_between, count_placeholders_in,
+};
 use crate::document::{DocNodeRef, OpenApiSpec};
 use crate::error::ValidationError;
 
@@ -54,20 +58,21 @@ impl<'a> PathFinder<'a> {
     /// PHP: `PathFinder::search()`.
     pub fn search(&self) -> Result<Vec<OperationAddress>, ValidationError> {
         let candidates = self.search_for_candidates()?;
-        let mut matched = Vec::new();
+        let mut matched: Vec<(String, OperationAddress)> = Vec::new();
 
         for addr in candidates {
             let servers = self.find_servers_for_operation(&addr)?;
             if servers.is_empty() {
                 if OperationAddress::is_path_matches_spec(addr.path(), &self.path) {
-                    matched.push(addr);
+                    let full = addr.path().to_owned();
+                    matched.push((full, addr));
                 }
                 continue;
             }
             for server_url in servers {
                 let full_path = compose_full_operation_path(&server_url, addr.path());
                 if OperationAddress::is_path_matches_spec(&full_path, &self.path) {
-                    matched.push(addr);
+                    matched.push((full_path, addr));
                     break;
                 }
             }
@@ -77,9 +82,7 @@ impl<'a> PathFinder<'a> {
     }
 
     /// Determines whether any path item in the OpenAPI document matches this URI path
-    /// (regardless of HTTP method).
-    ///
-    /// PHP: `PathFinder::getPathMatches()`.
+    /// (matching PHP `PathFinder::getPathMatches()`).
     pub fn has_path_matches(&self) -> Result<bool, ValidationError> {
         let Some(paths_node) = self.paths_map()? else {
             return Ok(false);
@@ -87,33 +90,7 @@ impl<'a> PathFinder<'a> {
         if paths_node.value.get(&self.path).is_some() {
             return Ok(true);
         }
-        // Also check parameterized paths across any method, or via `search()`.
-        if !self.search()?.is_empty() {
-            return Ok(true);
-        }
-        let Some(paths_obj) = paths_node.value.as_object() else {
-            return Ok(false);
-        };
-        for (spec_path, raw_item) in paths_obj {
-            let item = self.spec.resolve_node(DocNodeRef {
-                doc_id: paths_node.doc_id,
-                value: raw_item,
-            })?;
-            let servers = self.find_servers_for_path_item(item)?;
-            if servers.is_empty() {
-                if OperationAddress::is_path_matches_spec(spec_path, &self.path) {
-                    return Ok(true);
-                }
-            } else {
-                for server_url in servers {
-                    let full_path = compose_full_operation_path(&server_url, spec_path);
-                    if OperationAddress::is_path_matches_spec(&full_path, &self.path) {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
+        Ok(!self.search()?.is_empty())
     }
 
     fn paths_map(&self) -> Result<Option<DocNodeRef<'a>>, ValidationError> {
@@ -241,46 +218,46 @@ fn compose_full_operation_path(server_url: &str, op_path: &str) -> String {
     format!("{prefix}/{suffix}")
 }
 
-fn prioritize_static_paths(mut paths: Vec<OperationAddress>, request_path: &str) -> Vec<OperationAddress> {
-    // Stable sort puts static paths (no placeholders) before parameterized ones.
-    paths.sort_by_key(|addr| addr.has_placeholders());
-    attempt_narrow_down(paths, request_path)
-}
-
-fn attempt_narrow_down(paths: Vec<OperationAddress>, request_path: &str) -> Vec<OperationAddress> {
+fn prioritize_static_paths(
+    paths: Vec<(String, OperationAddress)>,
+    request_path: &str,
+) -> Vec<OperationAddress> {
     if paths.len() <= 1 {
-        return paths;
+        return paths.into_iter().map(|(_, addr)| addr).collect();
     }
 
-    let mut part_counts = BTreeSet::new();
-    let mut placeholder_counts = BTreeSet::new();
-    for p in &paths {
-        part_counts.insert(count_parts(p.path()));
-        placeholder_counts.insert(p.count_placeholders());
-    }
-    part_counts.insert(count_parts(request_path));
-
-    if part_counts.len() == 1 && placeholder_counts.len() > 1 {
-        let mut best_score = 0usize;
-        let mut scored: Vec<(usize, OperationAddress)> = Vec::with_capacity(paths.len());
-        for candidate in paths {
-            let score = candidate.count_exact_match_parts(request_path);
-            if score > best_score {
-                best_score = score;
-            }
-            scored.push((score, candidate));
-        }
-        return scored
+    // Concrete routes (zero placeholders in both operation and server template) strictly beat
+    // parameterized templates so a failing concrete route can never fall through to a wildcard.
+    let any_static = paths
+        .iter()
+        .any(|(full, addr)| count_placeholders_in(full) == 0 && !addr.has_placeholders());
+    if any_static {
+        return paths
             .into_iter()
-            .filter_map(|(score, addr)| (score == best_score).then_some(addr))
+            .filter(|(full, addr)| count_placeholders_in(full) == 0 && !addr.has_placeholders())
+            .map(|(_, addr)| addr)
             .collect();
     }
 
-    paths
-}
+    // Score remaining parameterized routes using the full server-prefixed path template against
+    // the concrete request path: highest exact-segment match count, then fewest placeholders.
+    let scored: Vec<((usize, Reverse<usize>), OperationAddress)> = paths
+        .into_iter()
+        .map(|(full, addr)| {
+            let exact = count_exact_match_parts_between(&full, request_path);
+            let placeholders = count_placeholders_in(&full);
+            ((exact, Reverse(placeholders)), addr)
+        })
+        .collect();
 
-fn count_parts(path: &str) -> usize {
-    path.trim_matches('/').matches('/').count() + 1
+    let Some(best_key) = scored.iter().map(|(k, _)| *k).max() else {
+        return Vec::new();
+    };
+
+    scored
+        .into_iter()
+        .filter_map(|(k, addr)| (k == best_key).then_some(addr))
+        .collect()
 }
 
 /// Resolves OpenAPI path items, operations, parameters, headers, bodies, responses, security
@@ -559,22 +536,35 @@ impl<'a> SpecFinder<'a> {
                 doc_id: op_node.doc_id,
                 value: op_sec,
             })?;
-            if let Some(arr) = resolved.value.as_array() {
-                return Ok(arr
-                    .iter()
-                    .map(|v| DocNodeRef {
-                        doc_id: resolved.doc_id,
-                        value: v,
-                    })
-                    .collect());
-            }
-        }
-        let root = self.spec.root_node();
-        if let Some(arr) = root.value.get("security").and_then(Value::as_array) {
+            let Some(arr) = resolved.value.as_array() else {
+                return Err(ValidationError::InvalidSchema {
+                    message: "Operation 'security' declaration must be an array of requirement objects"
+                        .to_owned(),
+                });
+            };
             return Ok(arr
                 .iter()
                 .map(|v| DocNodeRef {
-                    doc_id: root.doc_id,
+                    doc_id: resolved.doc_id,
+                    value: v,
+                })
+                .collect());
+        }
+        let root = self.spec.root_node();
+        if let Some(root_sec) = root.value.get("security") {
+            let resolved = self.spec.resolve_node(DocNodeRef {
+                doc_id: root.doc_id,
+                value: root_sec,
+            })?;
+            let Some(arr) = resolved.value.as_array() else {
+                return Err(ValidationError::InvalidSchema {
+                    message: "Root 'security' declaration must be an array of requirement objects".to_owned(),
+                });
+            };
+            return Ok(arr
+                .iter()
+                .map(|v| DocNodeRef {
+                    doc_id: resolved.doc_id,
                     value: v,
                 })
                 .collect());

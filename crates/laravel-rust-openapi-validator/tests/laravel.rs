@@ -272,3 +272,102 @@ async fn service_provider_loads_spec_from_config_and_rejects_invalid_limits() {
         .create();
     assert!(bad_app.boot().await.is_err());
 }
+
+#[tokio::test]
+async fn response_only_middleware_fails_closed_and_rejects_non_ascii_headers_and_ambiguous_routes() {
+    use laravel::http::IntoResponse;
+    use laravel::http::header::{HeaderName, HeaderValue};
+    use laravel_rust_openapi_validator::HttpResponse;
+
+    // 1. Response-only middleware fails closed on unmatched routes by default.
+    let strict_mw = ValidateOpenApi::from_yaml(BOOKS_YAML)
+        .unwrap()
+        .validate_requests(false)
+        .validate_responses(true);
+    let allow_mw = strict_mw.clone().allow_unmatched_routes(true);
+
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_routing(move |routing, _| {
+            let strict = strict_mw.clone();
+            let allow = allow_mw.clone();
+            routing.routes(move |router| {
+                router
+                    .get("/unmatched-strict", || async { "ok" })
+                    .middleware(strict);
+                router
+                    .get("/unmatched-allow", || async { "ok" })
+                    .middleware(allow);
+            });
+        })
+        .create();
+
+    app.get("/unmatched-strict")
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    app.get("/unmatched-allow").await.assert_status(StatusCode::OK);
+
+    // 2. Non-ASCII response headers fail validation rather than being silently dropped.
+    let bad_hdr_mw = ValidateOpenApi::from_yaml(BOOKS_YAML)
+        .unwrap()
+        .validate_requests(false)
+        .validate_responses(true);
+    let app2 = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_routing(move |routing, _| {
+            let mw = bad_hdr_mw.clone();
+            routing.routes(move |router| {
+                router
+                    .get("/books", || async {
+                        let mut resp = (StatusCode::OK, Json(json!([]))).into_response();
+                        resp.headers_mut().insert(
+                            HeaderName::from_static("x-bad"),
+                            HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap(),
+                        );
+                        resp
+                    })
+                    .middleware(mw);
+            });
+        })
+        .create();
+
+    app2.get("/books")
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+
+    // 3. Ambiguous equal-specificity templates fail closed in OpenApiResponseAssert,
+    //    and `validate_http_response` validates raw bytes without UTF-8 lossy rewriting.
+    let ambig_yaml = r#"
+openapi: 3.0.2
+info:
+  title: Ambiguous
+  version: 1.0.0
+paths:
+  /items/{id}:
+    get:
+      responses:
+        '200':
+          description: OK
+  /items/{slug}:
+    get:
+      responses:
+        '200':
+          description: OK
+"#;
+    let ambig = OpenApiResponseAssert::from_yaml(ambig_yaml).unwrap();
+    let res = HttpResponse::new(200);
+    assert!(matches!(
+        ambig.validate_http_response("GET", "/items/abc", &res),
+        Err(laravel_rust_openapi_validator::ValidationError::MultipleOperationsMismatch { .. })
+    ));
+
+    let books = OpenApiResponseAssert::from_yaml(BOOKS_YAML).unwrap();
+    let invalid_utf8_json = HttpResponse::new(200)
+        .header("Content-Type", "application/json")
+        .body(vec![b'[', 0xff, b']']);
+    assert!(
+        books
+            .validate_http_response("GET", "/books", &invalid_utf8_json)
+            .is_err()
+    );
+}

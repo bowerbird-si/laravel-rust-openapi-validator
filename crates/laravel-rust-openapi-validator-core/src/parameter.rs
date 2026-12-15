@@ -16,7 +16,10 @@ use crate::limits::SecurityLimits;
 #[derive(Clone, Debug)]
 pub(crate) struct SerializedParameter<'a> {
     spec: &'a OpenApiSpec,
-    schema_node: DocNodeRef<'a>,
+    /// Original schema node (retains OpenAPI 3.1 `$ref` sibling keywords for validation).
+    raw_schema_node: DocNodeRef<'a>,
+    /// Resolved schema target (used for type-directed parameter deserialization).
+    resolved_schema_node: DocNodeRef<'a>,
     content_type: Option<String>,
     style: Option<String>,
     explode: Option<bool>,
@@ -46,13 +49,15 @@ impl<'a> SerializedParameter<'a> {
                     message: "Parameter cannot define both 'schema' and non-empty 'content'".to_owned(),
                 });
             }
-            let schema_node = spec.resolve_node(DocNodeRef {
+            let raw_schema_node = DocNodeRef {
                 doc_id: param_node.doc_id,
                 value: raw_schema,
-            })?;
+            };
+            let resolved_schema_node = spec.resolve_node(raw_schema_node)?;
             return Ok(Self {
                 spec,
-                schema_node,
+                raw_schema_node,
+                resolved_schema_node,
                 content_type: None,
                 style,
                 explode,
@@ -85,14 +90,16 @@ impl<'a> SerializedParameter<'a> {
             .ok_or_else(|| ValidationError::InvalidSchema {
                 message: format!("Parameter content '{media_type}' is missing a 'schema'"),
             })?;
-        let schema_node = spec.resolve_node(DocNodeRef {
+        let raw_schema_node = DocNodeRef {
             doc_id: mt_node.doc_id,
             value: raw_schema,
-        })?;
+        };
+        let resolved_schema_node = spec.resolve_node(raw_schema_node)?;
 
         Ok(Self {
             spec,
-            schema_node,
+            raw_schema_node,
+            resolved_schema_node,
             content_type: Some(media_type.clone()),
             style,
             explode,
@@ -100,10 +107,12 @@ impl<'a> SerializedParameter<'a> {
         })
     }
 
-    pub(crate) fn from_schema_node(spec: &'a OpenApiSpec, schema_node: DocNodeRef<'a>) -> Self {
+    pub(crate) fn from_schema_node(spec: &'a OpenApiSpec, raw_schema_node: DocNodeRef<'a>) -> Self {
+        let resolved_schema_node = spec.resolve_node(raw_schema_node).unwrap_or(raw_schema_node);
         Self {
             spec,
-            schema_node,
+            raw_schema_node,
+            resolved_schema_node,
             content_type: None,
             style: None,
             explode: None,
@@ -112,7 +121,7 @@ impl<'a> SerializedParameter<'a> {
     }
 
     pub(crate) fn schema_node(&self) -> DocNodeRef<'a> {
-        self.schema_node
+        self.raw_schema_node
     }
 
     pub(crate) fn deserialize(&self, value: &Value, limits: &SecurityLimits) -> Result<Value, SchemaError> {
@@ -149,8 +158,9 @@ impl<'a> SerializedParameter<'a> {
             return Ok(decoded);
         }
 
-        let schema_type = schema_primary_type(self.schema_node.value);
-        self.cast_to_schema_type(value, schema_type, self.schema_node, 0, limits)
+        let schema_type = schema_primary_type(self.raw_schema_node.value)
+            .or_else(|| schema_primary_type(self.resolved_schema_node.value));
+        self.cast_to_schema_type(value, schema_type, self.resolved_schema_node, 0, limits)
     }
 
     fn cast_to_schema_type(

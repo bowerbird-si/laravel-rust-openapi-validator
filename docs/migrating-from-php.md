@@ -45,6 +45,7 @@ fn validate(
 | `ValidatorBuilder::fromYaml` / `fromYamlFile` | `ValidatorBuilder::from_yaml` / `from_yaml_file` |
 | `ValidatorBuilder::fromJson` / `fromJsonFile` | `ValidatorBuilder::from_json` / `from_json_file` |
 | `ValidatorBuilder::fromSchema` | `ValidatorBuilder::from_spec` (or `spec_from_builder` for `OpenApiDocument`) |
+| `ValidatorBuilder::setSchemaFactory` | `ValidatorBuilder::from_spec_factory` |
 | `ValidatorBuilder::setCache` / `overrideCacheKey` | `ValidatorBuilder::with_cache` / `override_cache_key` |
 | `getServerRequestValidator()` | `build_server_request_validator()` -> `ServerRequestValidator` |
 | `getRequestValidator()` | `build_request_validator()` -> `RequestValidator` |
@@ -61,10 +62,12 @@ fn validate(
 ## Documented differences from PHP
 
 - **No Slim double-pass adapter (`middleware.slim_adapter`):** PHP's `PSR15\SlimAdapter` wraps a PSR-15 middleware into Slim's double-pass callable signature. Laravel for Rust uses native async middleware (`ValidateOpenApi` implementing `laravel::http::Middleware`) and framework-free `ValidationMiddleware`.
+- **Fail-closed unsupported security schemes (`security.unsupported_schemes`):** Unlike PHP (which accepts any `Authorization` header for non-basic/bearer HTTP schemes such as `digest`, and continues past unsupported `oauth2`/`openIdConnect` entries in an OR `security` array), Rust fails closed with `ValidationError::InvalidSchema`.
 
 ## Migration notes
 
 - **No global format state:** Register custom formats on a `FormatRegistry` and attach it with `ValidatorBuilder::with_formats` or `ValidateOpenApi::with_formats` rather than mutating a global static container.
 - **No remote `$ref` fetching:** Remote `$ref` URLs are rejected during document loading. Bundle referenced schemas locally inside the directory passed to `with_ref_root`.
-- **Error details default to off in HTTP responses:** `ValidateOpenApi` defaults `include_error_details` to `false`. Enable `.include_error_details(true)` in local tests or staging if you want `pointer` and verbose diagnostics returned in JSON error responses.
+- **Error details default to off in HTTP responses and logs:** `ValidateOpenApi` defaults `include_error_details` to `false`. Enable `.include_error_details(true)` in local tests or staging if you want `pointer` and verbose diagnostics returned in JSON error responses.
+- **Strict RFC 3339 calendar dates:** `date` and `date-time` formats reject impossible calendar dates (such as `2025-02-30`) rather than normalizing them as PHP's `DateTime` does.
 - **Linear-time regexes:** Schema `pattern` assertions run on Rust's linear-time `regex` crate. Backreferences and lookarounds are rejected as `SchemaError::InvalidSchema`.

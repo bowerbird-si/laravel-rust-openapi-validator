@@ -5,8 +5,8 @@ use std::path::Path;
 use laravel::testing::TestResponse;
 use laravel_rust_openapi_builder::OpenApiDocument;
 use laravel_rust_openapi_validator_core::{
-    FormatRegistry, HttpResponse, OpenApiSpec, OperationAddress, PathFinder, ResponseValidator,
-    SecurityLimits, ValidationError, ValidatorBuilder,
+    BreadCrumb, FormatRegistry, HeaderErrorKind, HttpResponse, OpenApiSpec, OperationAddress, PathFinder,
+    ResponseValidator, SchemaError, SecurityLimits, ValidationAddress, ValidationError, ValidatorBuilder,
 };
 
 use crate::builder_integration::spec_from_builder_with_limits;
@@ -77,21 +77,35 @@ impl OpenApiResponseAssert {
     }
 
     /// Validates a [`TestResponse`] for the given HTTP `method` and request `path`.
+    ///
+    /// Returns [`ValidationError::NoOperation`] if no operation matches, or
+    /// [`ValidationError::MultipleOperationsMismatch`] if multiple equal-specificity templates
+    /// match (use [`validate_operation_response`](Self::validate_operation_response) to target a
+    /// specific operation).
+    ///
+    /// Note: `laravel-rust` 0.3's [`TestResponse`] exposes response bodies only via lossy UTF-8
+    /// [`TestResponse::text`]. For byte-exact validation of non-UTF-8 payloads, validate via
+    /// [`ValidateOpenApi`](crate::ValidateOpenApi) middleware or
+    /// [`validate_http_response`](Self::validate_http_response).
     pub fn validate_test_response(
         &self,
         method: &str,
         path: &str,
         response: &TestResponse,
     ) -> Result<(), ValidationError> {
-        let finder = PathFinder::new(&self.spec, path, method);
-        let matches = finder.search()?;
-        let Some(op) = matches.into_iter().next() else {
-            return Err(ValidationError::NoOperation {
-                path: finder.path().to_owned(),
-                method: finder.method().to_owned(),
-            });
-        };
+        let op = self.resolve_unique_operation(method, path)?;
         self.validate_operation_response(&op, response)
+    }
+
+    /// Validates a framework-free [`HttpResponse`] with exact raw body bytes for `(method, path)`.
+    pub fn validate_http_response(
+        &self,
+        method: &str,
+        path: &str,
+        response: &HttpResponse,
+    ) -> Result<(), ValidationError> {
+        let op = self.resolve_unique_operation(method, path)?;
+        self.validator.validate(&op, response)
     }
 
     /// Validates a [`TestResponse`] against an explicit [`OperationAddress`].
@@ -100,8 +114,43 @@ impl OpenApiResponseAssert {
         operation: &OperationAddress,
         response: &TestResponse,
     ) -> Result<(), ValidationError> {
-        let core_res = test_response_to_core(response);
+        let core_res = test_response_to_core(operation, response)?;
         self.validator.validate(operation, &core_res)
+    }
+
+    /// Asserts that a byte-exact [`HttpResponse`] conforms to the OpenAPI operation matching
+    /// `(method, path)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics with the verbose OpenAPI validation failure message if validation fails.
+    #[track_caller]
+    pub fn assert_http_response(&self, method: &str, path: &str, response: &HttpResponse) {
+        if let Err(err) = self.validate_http_response(method, path, response) {
+            panic!(
+                "response for {} {} failed OpenAPI validation: {}",
+                method,
+                path,
+                err.verbose_message()
+            );
+        }
+    }
+
+    fn resolve_unique_operation(
+        &self,
+        method: &str,
+        path: &str,
+    ) -> Result<OperationAddress, ValidationError> {
+        let finder = PathFinder::new(&self.spec, path, method);
+        let matches = finder.search()?;
+        match matches.len() {
+            0 => Err(ValidationError::NoOperation {
+                path: finder.path().to_owned(),
+                method: finder.method().to_owned(),
+            }),
+            1 => Ok(matches.into_iter().next().unwrap_or_else(|| unreachable!())),
+            _ => Err(ValidationError::MultipleOperationsMismatch { matched: matches }),
+        }
     }
 
     /// Asserts that `response` conforms to the OpenAPI operation matching `(method, path)`.
@@ -192,12 +241,25 @@ impl TestResponseOpenApiExt for TestResponse {
     }
 }
 
-fn test_response_to_core(response: &TestResponse) -> HttpResponse {
+fn test_response_to_core(
+    operation: &OperationAddress,
+    response: &TestResponse,
+) -> Result<HttpResponse, ValidationError> {
     let mut core = HttpResponse::new(response.status().as_u16());
     for (name, val) in response.headers() {
-        if let Ok(s) = val.to_str() {
-            core = core.header(name.as_str().to_owned(), s.to_owned());
-        }
+        let Ok(s) = val.to_str() else {
+            return Err(ValidationError::InvalidHeaders {
+                address: Box::new(ValidationAddress::Operation(operation.clone())),
+                header: name.as_str().to_owned(),
+                part: None,
+                kind: HeaderErrorKind::SchemaMismatch(Box::new(SchemaError::KeywordMismatch {
+                    keyword: "header".to_owned(),
+                    message: "Response header value contains non-ASCII or unrepresentable bytes".to_owned(),
+                    breadcrumb: BreadCrumb::new(),
+                })),
+            });
+        };
+        core = core.header(name.as_str().to_owned(), s.to_owned());
     }
-    core.body(response.text().into_bytes())
+    Ok(core.body(response.text().into_bytes()))
 }

@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use regex::{Regex, RegexBuilder};
+
 use crate::error::{SchemaError, ValidationError};
 
 /// Identifies an OpenAPI operation by its path template and lowercase HTTP method.
@@ -64,23 +66,7 @@ impl OperationAddress {
     /// PHP: `OperationAddress::countPlaceholders()`.
     #[must_use]
     pub fn count_placeholders(&self) -> usize {
-        let bytes = self.path.as_bytes();
-        let mut count = 0usize;
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if bytes[i] == b'{' {
-                if let Some(rel_end) = bytes[i + 1..].iter().position(|&b| b == b'}') {
-                    if rel_end > 0 {
-                        count += 1;
-                    }
-                    i = i + 1 + rel_end + 1;
-                    continue;
-                }
-                break;
-            }
-            i += 1;
-        }
-        count
+        count_placeholders_in(&self.path)
     }
 
     /// Counts how many slash-delimited segments match `comparison_path` verbatim.
@@ -88,13 +74,7 @@ impl OperationAddress {
     /// PHP: `OperationAddress::countExactMatchParts(string $comparisonPath)`.
     #[must_use]
     pub fn count_exact_match_parts(&self, comparison_path: &str) -> usize {
-        let cmp_parts: Vec<&str> = comparison_path.trim_matches('/').split('/').collect();
-        let spec_parts: Vec<&str> = self.path.trim_matches('/').split('/').collect();
-        cmp_parts
-            .iter()
-            .zip(spec_parts.iter())
-            .filter(|(a, b)| a == b)
-            .count()
+        count_exact_match_parts_between(&self.path, comparison_path)
     }
 
     /// Extracts path parameter values from a concrete request URL path according to this template.
@@ -405,20 +385,53 @@ impl From<CallbackResponseAddress> for ValidationAddress {
     }
 }
 
-/// Linear-time compiled path template (avoids ReDoS and regex meta-character injection).
-#[derive(Clone, Debug)]
-pub(crate) struct PathTemplate {
-    tokens: Vec<PathToken>,
+pub(crate) fn count_placeholders_in(path: &str) -> usize {
+    let bytes = path.as_bytes();
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some(rel_end) = bytes[i + 1..].iter().position(|&b| b == b'}') {
+                if rel_end > 0 {
+                    count += 1;
+                }
+                i = i + 1 + rel_end + 1;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    count
 }
 
+pub(crate) fn count_exact_match_parts_between(spec_path: &str, comparison_path: &str) -> usize {
+    let cmp_parts: Vec<&str> = comparison_path.trim_matches('/').split('/').collect();
+    let spec_parts: Vec<&str> = spec_path.trim_matches('/').split('/').collect();
+    cmp_parts
+        .iter()
+        .zip(spec_parts.iter())
+        .filter(|(a, b)| a == b)
+        .count()
+}
+
+const MAX_PATH_TEMPLATE_PARAMS: usize = 64;
+const PATH_REGEX_SIZE_LIMIT: usize = 512 * 1024;
+
+/// Linear-time compiled path template backed by bounded `regex::Regex` automata.
+///
+/// Guarantees $O(n)$ matching without backtracking or speculative capture allocation.
 #[derive(Clone, Debug)]
-enum PathToken {
-    Literal(String),
-    Param(String),
+pub(crate) struct PathTemplate {
+    param_names: Vec<String>,
+    full_re: Regex,
+    suffix_re: Regex,
+    extract_re: Regex,
 }
 
 pub(crate) fn compile_path_template(spec_path: &str) -> Result<PathTemplate, SchemaError> {
-    let mut tokens = Vec::new();
+    let mut param_names = Vec::new();
+    let mut body_pattern = String::with_capacity(spec_path.len() * 2);
     let mut current = String::new();
     let mut in_param = false;
 
@@ -431,7 +444,8 @@ pub(crate) fn compile_path_template(spec_path: &str) -> Result<PathTemplate, Sch
                     });
                 }
                 if !current.is_empty() {
-                    tokens.push(PathToken::Literal(std::mem::take(&mut current)));
+                    body_pattern.push_str(&regex::escape(&current));
+                    current.clear();
                 }
                 in_param = true;
             }
@@ -441,7 +455,15 @@ pub(crate) fn compile_path_template(spec_path: &str) -> Result<PathTemplate, Sch
                         message: format!("Braces in path '{spec_path}' are not balanced."),
                     });
                 }
-                tokens.push(PathToken::Param(std::mem::take(&mut current)));
+                if param_names.len() >= MAX_PATH_TEMPLATE_PARAMS {
+                    return Err(SchemaError::InvalidSchema {
+                        message: format!(
+                            "Path template exceeds maximum parameter count of {MAX_PATH_TEMPLATE_PARAMS}"
+                        ),
+                    });
+                }
+                param_names.push(std::mem::take(&mut current));
+                body_pattern.push_str("([^/]+)");
                 in_param = false;
             }
             _ => current.push(ch),
@@ -455,117 +477,54 @@ pub(crate) fn compile_path_template(spec_path: &str) -> Result<PathTemplate, Sch
     }
 
     if !current.is_empty() {
-        tokens.push(PathToken::Literal(current));
+        body_pattern.push_str(&regex::escape(&current));
     }
 
-    Ok(PathTemplate { tokens })
+    let build_re = |pat: String| -> Result<Regex, SchemaError> {
+        RegexBuilder::new(&pat)
+            .size_limit(PATH_REGEX_SIZE_LIMIT)
+            .dfa_size_limit(PATH_REGEX_SIZE_LIMIT)
+            .build()
+            .map_err(|e| SchemaError::InvalidSchema {
+                message: format!("Failed to compile path template regex: {e}"),
+            })
+    };
+
+    let full_re = build_re(format!("^(?:{body_pattern})/?$"))?;
+    let suffix_re = build_re(format!("(?:{body_pattern})/?$"))?;
+    let extract_re = build_re(body_pattern)?;
+
+    Ok(PathTemplate {
+        param_names,
+        full_re,
+        suffix_re,
+        extract_re,
+    })
 }
 
 impl PathTemplate {
     /// Checks whether `path` ends with this template (allowing an optional trailing `/`),
     /// matching PHP `PathFinder::searchForCandidates`.
     pub(crate) fn matches_suffix(&self, path: &str) -> bool {
-        let candidates = if let Some(stripped) = path.strip_suffix('/') {
-            [path, stripped]
-        } else {
-            [path, path]
-        };
-
-        for candidate in candidates {
-            for (idx, _) in candidate.char_indices() {
-                if self.match_exact(&candidate[idx..]).is_some() {
-                    return true;
-                }
-            }
-            if candidate.is_empty() && self.match_exact("").is_some() {
-                return true;
-            }
-        }
-        false
+        self.suffix_re.is_match(path)
     }
 
     /// Checks whether `path` matches from start to end (with optional trailing `/`),
     /// matching PHP `OperationAddress::isPathMatchesSpec`.
     pub(crate) fn matches_full(&self, path: &str) -> bool {
-        if self.match_exact(path).is_some() {
-            return true;
-        }
-        if let Some(stripped) = path.strip_suffix('/') {
-            return self.match_exact(stripped).is_some();
-        }
-        false
+        self.full_re.is_match(path)
     }
 
-    /// Extracts parameters by finding the first substring match of this template inside `path`,
-    /// matching PHP `OperationAddress::parseParams` (which uses unanchored `#pattern#` so server
-    /// base-path prefixes before the spec path still extract parameters cleanly).
+    /// Extracts parameters by finding the first linear-time match of this template inside `path`,
+    /// allocating the capture map only after a match is established.
     pub(crate) fn extract_params(&self, path: &str) -> Option<BTreeMap<String, String>> {
-        // Try matching starting at each boundary, preferring full match / earliest match.
-        for (idx, _) in path.char_indices() {
-            if let Some(params) = self.match_prefix_at(&path[idx..]) {
-                return Some(params);
-            }
-        }
-        if path.is_empty() {
-            return self.match_prefix_at("");
-        }
-        None
-    }
-
-    fn match_exact(&self, input: &str) -> Option<BTreeMap<String, String>> {
-        let (rest, params) = self.match_tokens(&self.tokens, input)?;
-        if rest.is_empty() { Some(params) } else { None }
-    }
-
-    fn match_prefix_at(&self, input: &str) -> Option<BTreeMap<String, String>> {
-        let (_rest, params) = self.match_tokens(&self.tokens, input)?;
-        Some(params)
-    }
-
-    fn match_tokens<'a>(
-        &self,
-        tokens: &[PathToken],
-        input: &'a str,
-    ) -> Option<(&'a str, BTreeMap<String, String>)> {
+        let caps = self.extract_re.captures(path)?;
         let mut params = BTreeMap::new();
-        let rest = match_tokens_rec(tokens, input, &mut params)?;
-        Some((rest, params))
-    }
-}
-
-fn match_tokens_rec<'a>(
-    tokens: &[PathToken],
-    input: &'a str,
-    params: &mut BTreeMap<String, String>,
-) -> Option<&'a str> {
-    let Some((first, rest_tokens)) = tokens.split_first() else {
-        return Some(input);
-    };
-    match first {
-        PathToken::Literal(lit) => {
-            let after = input.strip_prefix(lit.as_str())?;
-            match_tokens_rec(rest_tokens, after, params)
-        }
-        PathToken::Param(name) => {
-            // Parameter matches `[^/]+` (greedy, linear within a single path segment).
-            let seg_end = input.find('/').unwrap_or(input.len());
-            if seg_end == 0 {
-                return None;
+        for (idx, name) in self.param_names.iter().enumerate() {
+            if let Some(m) = caps.get(idx + 1) {
+                params.insert(name.clone(), m.as_str().to_owned());
             }
-            // Collect char boundaries from longest to shortest (greedy like `[^/]+`).
-            let segment = &input[..seg_end];
-            let mut boundaries: Vec<usize> = segment.char_indices().skip(1).map(|(i, _)| i).collect();
-            boundaries.push(seg_end);
-            for end in boundaries.into_iter().rev() {
-                let candidate_val = &input[..end];
-                let mut trial = params.clone();
-                trial.insert(name.clone(), candidate_val.to_owned());
-                if let Some(remaining) = match_tokens_rec(rest_tokens, &input[end..], &mut trial) {
-                    *params = trial;
-                    return Some(remaining);
-                }
-            }
-            None
         }
+        Some(params)
     }
 }
