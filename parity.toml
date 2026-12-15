@@ -35,7 +35,7 @@ count = 137
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
 # ---------------------------------------------------------------------------
@@ -45,44 +45,75 @@ verified = 2026-12-15
 [[ability]]
 id = "builder.from_yaml"
 upstream = "ValidatorBuilder::fromYaml(string $yaml)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#load-yaml-string-valid",
+]
 
 [[ability]]
 id = "builder.from_yaml_file"
 upstream = "ValidatorBuilder::fromYamlFile(string $yamlFile)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::rejects_file_ref_traversal_outside_root",
+  "conformance/fixtures/schema-loading-and-paths.json#load-yaml-file-with-local-ref",
+]
 
 [[ability]]
 id = "builder.from_json"
 upstream = "ValidatorBuilder::fromJson(string $json)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#load-json-string-valid",
+]
 
 [[ability]]
 id = "builder.from_json_file"
 upstream = "ValidatorBuilder::fromJsonFile(string $jsonFile)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#load-json-file-with-local-ref",
+]
 
 [[ability]]
 id = "builder.from_schema"
 upstream = "ValidatorBuilder::fromSchema(OpenApi $schema)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::rejects_remote_http_and_https_refs",
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+]
 
 [[ability]]
 id = "builder.cache"
 upstream = "ValidatorBuilder::setCache(CacheItemPoolInterface $cache, ?int $ttl) and overrideCacheKey(string $key)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#load-cache-hit-and-override-key",
+]
 
 [[ability]]
 id = "builder.get_validators"
 upstream = "ValidatorBuilder::getServerRequestValidator/getRequestValidator/getResponseValidator/getRoutedRequestValidator/getCallbackRequestValidator/getCallbackResponseValidator"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#routed-server-request-valid",
+  "conformance/fixtures/bodies-and-responses.json#callback-request-valid",
+  "conformance/fixtures/bodies-and-responses.json#callback-response-valid",
+]
 
 # ---------------------------------------------------------------------------
 # Path matching, servers, and operations
@@ -91,38 +122,68 @@ core = true
 [[ability]]
 id = "path.exact_and_templated"
 upstream = "PathFinder and OperationAddress::isPathMatchesSpec/parseParams (templated paths and trailing slash)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#path-trailing-slash-accepted",
+  "conformance/fixtures/schema-loading-and-paths.json#parse-params-valid",
+]
 
 [[ability]]
 id = "path.servers_override"
 upstream = "PathFinder server base path composition with root, path-level, and operation-level server overrides"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#path-servers-root-base-path",
+  "conformance/fixtures/schema-loading-and-paths.json#path-servers-path-and-operation-override",
+]
 
 [[ability]]
 id = "path.static_priority"
 upstream = "PathFinder prioritizes static paths and narrows equal-depth candidates by exact matching segments"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#path-static-prioritized-over-parameterized",
+  "conformance/fixtures/schema-loading-and-paths.json#path-narrow-down-highest-exact-segments",
+]
 
 [[ability]]
 id = "path.multiple_operations_ambiguity"
 upstream = "ServerRequestValidator/RequestValidator tries multiple matching operations and throws MultipleOperationsMismatchForRequest if all fail"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#path-multiple-operations-first-valid-wins",
+  "conformance/fixtures/schema-loading-and-paths.json#path-multiple-operations-all-mismatch",
+]
 
 [[ability]]
 id = "path.no_path_and_no_operation"
 upstream = "NoPath and NoOperation errors when path or HTTP method is missing from the spec"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#request-no-path-error",
+  "conformance/fixtures/schema-loading-and-paths.json#request-no-operation-method-mismatch",
+  "conformance/fixtures/schema-loading-and-paths.json#server-request-no-operation-unknown-path",
+]
 
 [[ability]]
 id = "path.unbalanced_braces"
 upstream = "OperationAddress::parseParams throws InvalidSchema on unbalanced path template braces"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#parse-params-unbalanced-braces",
+]
 
 # ---------------------------------------------------------------------------
 # Request, response, routed, and callback validators
@@ -131,38 +192,66 @@ core = false
 [[ability]]
 id = "validator.server_request"
 upstream = "ServerRequestValidator::validate(ServerRequestInterface $request): OperationAddress"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "conformance/fixtures/schema-loading-and-paths.json#load-yaml-string-valid",
+]
 
 [[ability]]
 id = "validator.request"
 upstream = "RequestValidator::validate(RequestInterface $request): OperationAddress"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-cookie-psr7-request-header-valid",
+]
 
 [[ability]]
 id = "validator.routed_server_request"
 upstream = "RoutedServerRequestValidator::validate(OperationAddress $addr, ServerRequestInterface $request)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#routed-server-request-valid",
+]
 
 [[ability]]
 id = "validator.response"
 upstream = "ResponseValidator::validate(OperationAddress $addr, ResponseInterface $response) (exact status, NXX range, default, NoResponseCode)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#response-exact-status-valid",
+  "conformance/fixtures/bodies-and-responses.json#response-range-2xx-and-default-fallback",
+  "conformance/fixtures/bodies-and-responses.json#response-default-status-fallback",
+  "conformance/fixtures/bodies-and-responses.json#response-unknown-status-code-fails",
+]
 
 [[ability]]
 id = "validator.callback_request"
 upstream = "CallbackRequestValidator::validate(CallbackAddress $addr, RequestInterface $request) and NoCallback"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#callback-request-valid",
+  "conformance/fixtures/bodies-and-responses.json#callback-missing-fails",
+]
 
 [[ability]]
 id = "validator.callback_response"
 upstream = "CallbackResponseValidator::validate(CallbackAddress $addr, ResponseInterface $response)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#callback-response-valid",
+]
 
 # ---------------------------------------------------------------------------
 # Parameters and serialization styles
@@ -171,50 +260,100 @@ core = false
 [[ability]]
 id = "param.path_validation"
 upstream = "PathValidator validates path parameters (operation overrides path level) and throws InvalidPath"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-path-valid-integer-coercion",
+  "conformance/fixtures/parameters.json#param-path-invalid-integer",
+]
 
 [[ability]]
 id = "param.path_styles"
 upstream = "SerializedParameter path styles: simple, label (explode true/false), matrix (explode true/false)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-path-style-simple-array",
+  "conformance/fixtures/parameters.json#param-path-style-label-no-explode",
+  "conformance/fixtures/parameters.json#param-path-style-label-explode",
+  "conformance/fixtures/parameters.json#param-path-style-label-missing-dot-fails",
+  "conformance/fixtures/parameters.json#param-path-style-matrix-no-explode",
+  "conformance/fixtures/parameters.json#param-path-style-matrix-explode",
+]
 
 [[ability]]
 id = "param.query_validation"
 upstream = "QueryArgumentsValidator validates query parameters (required, optional, unknown ignored) and throws InvalidQueryArgs"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-query-required-missing",
+  "conformance/fixtures/parameters.json#param-query-coercion-bool-int-number",
+]
 
 [[ability]]
 id = "param.query_styles"
 upstream = "SerializedParameter query styles: form (explode true/false), spaceDelimited, pipeDelimited, deepObject"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-query-style-form-no-explode",
+  "conformance/fixtures/parameters.json#param-query-style-space-delimited",
+  "conformance/fixtures/parameters.json#param-query-style-pipe-delimited",
+  "conformance/fixtures/parameters.json#param-query-style-deep-object",
+]
 
 [[ability]]
 id = "param.header_validation"
 upstream = "HeadersValidator validates request and response headers case-insensitively and throws InvalidHeaders"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-header-required-missing",
+  "conformance/fixtures/parameters.json#param-header-case-insensitive-valid",
+  "conformance/fixtures/parameters.json#param-header-invalid-schema",
+  "conformance/fixtures/bodies-and-responses.json#response-missing-required-header-fails",
+]
 
 [[ability]]
 id = "param.cookie_validation"
 upstream = "CookiesValidator validates ServerRequest cookie params and Request Cookie header and throws InvalidCookies"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-cookie-server-request-valid",
+  "conformance/fixtures/parameters.json#param-cookie-server-request-missing",
+  "conformance/fixtures/parameters.json#param-cookie-psr7-request-header-valid",
+  "conformance/fixtures/parameters.json#param-cookie-psr7-request-header-invalid",
+]
 
 [[ability]]
 id = "param.type_coercion"
 upstream = "SerializedParameter scalar coercion for boolean (true/false/0/1), integer, and number"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-query-coercion-bool-int-number",
+  "conformance/fixtures/parameters.json#param-query-coercion-bool-invalid",
+]
 
 [[ability]]
 id = "param.content_json"
 upstream = "SerializedParameter JSON content deserialization (ContentTypeMismatch on invalid JSON, InvalidSchema on invalid parameter definition)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::parameters_match_php_fixtures",
+  "conformance/fixtures/parameters.json#param-query-content-json-valid",
+  "conformance/fixtures/parameters.json#param-query-content-json-malformed",
+]
 
 # ---------------------------------------------------------------------------
 # Security schemes
@@ -223,20 +362,39 @@ core = false
 [[ability]]
 id = "security.or_and_composition"
 upstream = "SecurityValidator root fallback, operation override (including empty []), OR/AND composition, and InvalidSchema on missing scheme"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::security_matches_php_fixtures",
+  "conformance/fixtures/security.json#security-or-union-second-matches",
+  "conformance/fixtures/security.json#security-and-union-both-required-fails-when-partial",
+  "conformance/fixtures/security.json#security-operation-empty-array-disables-global",
+  "conformance/fixtures/security.json#security-undefined-scheme-invalid-schema",
+]
 
 [[ability]]
 id = "security.http_basic_and_bearer"
 upstream = "SecurityValidator HTTP security schemes (basic, bearer, generic Authorization header)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::security_matches_php_fixtures",
+  "conformance/fixtures/security.json#security-http-bearer-valid",
+  "conformance/fixtures/security.json#security-http-bearer-wrong-prefix",
+  "conformance/fixtures/security.json#security-http-basic-valid",
+]
 
 [[ability]]
 id = "security.api_key"
 upstream = "SecurityValidator apiKey schemes in header, query, and cookie"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::security_matches_php_fixtures",
+  "conformance/fixtures/security.json#security-api-key-header-valid",
+  "conformance/fixtures/security.json#security-api-key-query-valid",
+  "conformance/fixtures/security.json#security-api-key-cookie-valid",
+]
 
 # ---------------------------------------------------------------------------
 # Request and response bodies
@@ -245,38 +403,71 @@ core = true
 [[ability]]
 id = "body.content_type_matching"
 upstream = "BodyValidator Content-Type requirement, parameter stripping, precedence (type/subtype > type/* > */*), empty content/schema skip"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#body-json-valid-with-charset-param",
+  "conformance/fixtures/bodies-and-responses.json#body-missing-content-type-header-fails",
+  "conformance/fixtures/bodies-and-responses.json#body-unexpected-content-type-fails",
+  "conformance/fixtures/bodies-and-responses.json#body-wildcard-content-type-precedence",
+]
 
 [[ability]]
 id = "body.json"
 upstream = "UnipartValidator application/*json parsing (InvalidBody on invalid JSON) and schema validation"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#body-json-valid-with-charset-param",
+  "conformance/fixtures/bodies-and-responses.json#body-json-vendor-plus-json-valid",
+  "conformance/fixtures/bodies-and-responses.json#body-json-malformed-fails",
+]
 
 [[ability]]
 id = "body.unipart_raw"
 upstream = "UnipartValidator non-JSON raw body string validation against schema"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#body-wildcard-content-type-precedence",
+]
 
 [[ability]]
 id = "body.form_urlencoded"
 upstream = "FormUrlencodedValidator parses application/x-www-form-urlencoded body, deserializes properties, and validates object schema"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#body-form-urlencoded-valid",
+  "conformance/fixtures/bodies-and-responses.json#body-form-urlencoded-invalid-field",
+]
 
 [[ability]]
 id = "body.multipart_plain"
 upstream = "MultipartValidator parses multipart/* body, JSON parts, encoding contentType defaults/wildcards/params, and encoding headers"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::enforces_document_body_multipart_and_query_limits",
+  "conformance/fixtures/bodies-and-responses.json#body-multipart-plain-valid-with-encoding-and-headers",
+  "conformance/fixtures/bodies-and-responses.json#body-multipart-plain-wrong-part-content-type",
+  "conformance/fixtures/bodies-and-responses.json#body-multipart-plain-missing-encoding-header",
+]
 
 [[ability]]
 id = "body.multipart_parsed"
 upstream = "MultipartValidator validates ServerRequest parsed body merged with uploaded files"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#body-multipart-parsed-server-request-valid",
+]
 
 # ---------------------------------------------------------------------------
 # Schema keywords, formats, references, and errors
@@ -285,80 +476,177 @@ core = false
 [[ability]]
 id = "schema.nullable"
 upstream = "Nullable keyword (OpenAPI 3.0 nullable: true/false, empty schema default, OpenAPI 3.1 type array with null)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-nullable-true-accepts-null",
+  "conformance/fixtures/schema-keywords.json#schema-nullable-false-rejects-null",
+  "conformance/fixtures/schema-keywords.json#schema-nullable-default-on-typed-schema-rejects-null",
+  "conformance/fixtures/schema-keywords.json#schema-nullable-oas31-type-array-accepts-null",
+  "conformance/fixtures/schema-keywords.json#schema-empty-accepts-null",
+]
 
 [[ability]]
 id = "schema.type"
 upstream = "Type keyword (object, array, boolean, number, integer, string, null, OpenAPI 3.1 type arrays, TypeMismatch, InvalidSchema)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-type-mismatch-integer",
+  "conformance/fixtures/schema-keywords.json#schema-type-number-accepts-int-and-float",
+  "conformance/fixtures/schema-keywords.json#schema-type-unknown-invalid-schema",
+]
 
 [[ability]]
 id = "schema.numeric_bounds"
 upstream = "Minimum, Maximum, exclusiveMinimum, exclusiveMaximum, and MultipleOf keywords"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::linear_time_regex_and_openapi_31_and_safe_byte_format",
+  "conformance/fixtures/schema-keywords.json#schema-minimum-exclusive-rejects-equal",
+  "conformance/fixtures/schema-keywords.json#schema-maximum-inclusive-accepts-equal",
+  "conformance/fixtures/schema-keywords.json#schema-maximum-exclusive-rejects-equal",
+  "conformance/fixtures/schema-keywords.json#schema-multiple-of-valid-float",
+  "conformance/fixtures/schema-keywords.json#schema-multiple-of-invalid",
+]
 
 [[ability]]
 id = "schema.string_constraints"
 upstream = "MinLength (UTF-8 character count), MaxLength, and Pattern keywords"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::linear_time_regex_and_openapi_31_and_safe_byte_format",
+  "conformance/fixtures/schema-keywords.json#schema-min-max-length-multibyte-valid",
+  "conformance/fixtures/schema-keywords.json#schema-max-length-exceeded",
+  "conformance/fixtures/schema-keywords.json#schema-pattern-valid",
+  "conformance/fixtures/schema-keywords.json#schema-pattern-invalid",
+]
 
 [[ability]]
 id = "schema.array_constraints"
 upstream = "MinItems, MaxItems, UniqueItems, and Items keywords"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-array-min-max-unique-items-valid",
+  "conformance/fixtures/schema-keywords.json#schema-array-unique-items-duplicate-fails",
+  "conformance/fixtures/schema-keywords.json#schema-array-item-nested-breadcrumb",
+]
 
 [[ability]]
 id = "schema.object_constraints"
 upstream = "MinProperties, MaxProperties, Required, Properties, and AdditionalProperties (bool or schema) keywords"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-object-min-max-properties-fails",
+  "conformance/fixtures/schema-keywords.json#schema-object-additional-properties-false-fails",
+  "conformance/fixtures/schema-keywords.json#schema-object-additional-properties-schema-validates-values",
+]
 
 [[ability]]
 id = "schema.read_only_write_only"
 upstream = "Required keyword respects readOnly in request validation and writeOnly in response validation"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-readonly-required-skipped-on-request",
+  "conformance/fixtures/schema-keywords.json#schema-readonly-required-enforced-on-response",
+  "conformance/fixtures/schema-keywords.json#schema-writeonly-required-skipped-on-response",
+  "conformance/fixtures/schema-keywords.json#schema-writeonly-required-enforced-on-request",
+]
 
 [[ability]]
 id = "schema.enum"
 upstream = "Enum keyword strict value matching"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-enum-valid",
+  "conformance/fixtures/schema-keywords.json#schema-enum-invalid",
+]
 
 [[ability]]
 id = "schema.composition"
 upstream = "AllOf, AnyOf (NotEnoughValidSchemas), OneOf (NotEnoughValidSchemas/TooManyValidSchemas), and Not keywords"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-allof-valid",
+  "conformance/fixtures/schema-keywords.json#schema-allof-fails-second",
+  "conformance/fixtures/schema-keywords.json#schema-anyof-valid",
+  "conformance/fixtures/schema-keywords.json#schema-anyof-none-match",
+  "conformance/fixtures/schema-keywords.json#schema-oneof-exactly-one-valid",
+  "conformance/fixtures/schema-keywords.json#schema-oneof-too-many-valid",
+  "conformance/fixtures/schema-keywords.json#schema-oneof-none-valid",
+  "conformance/fixtures/schema-keywords.json#schema-not-valid",
+  "conformance/fixtures/schema-keywords.json#schema-not-invalid",
+]
 
 [[ability]]
 id = "schema.formats"
 upstream = "FormatsContainer built-in formats (byte, date, date-time, email, hostname, uri, uuid, ipv4, ipv6, float, double) and custom format registration"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_formats_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::linear_time_regex_and_openapi_31_and_safe_byte_format",
+  "conformance/fixtures/schema-formats.json#format-byte-valid",
+  "conformance/fixtures/schema-formats.json#format-date-valid",
+  "conformance/fixtures/schema-formats.json#format-datetime-valid-z",
+  "conformance/fixtures/schema-formats.json#format-email-valid",
+  "conformance/fixtures/schema-formats.json#format-hostname-valid",
+  "conformance/fixtures/schema-formats.json#format-uri-valid",
+  "conformance/fixtures/schema-formats.json#format-uuid-valid",
+  "conformance/fixtures/schema-formats.json#format-ipv4-valid",
+  "conformance/fixtures/schema-formats.json#format-ipv6-valid",
+  "conformance/fixtures/schema-formats.json#format-custom-registered-valid",
+]
 
 [[ability]]
 id = "schema.breadcrumb_and_errors"
 upstream = "BreadCrumb error path chain, SchemaMismatch/KeywordMismatch/TypeMismatch/FormatMismatch/ContentTypeMismatch, and AddressValidationFailed::getVerboseMessage"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+  "conformance/fixtures/schema-keywords.json#schema-array-item-nested-breadcrumb",
+  "conformance/fixtures/parameters.json#param-query-content-json-malformed",
+]
 
 [[ability]]
 id = "schema.refs"
 upstream = "Local JSON pointer #/... and bounded relative file $ref resolution with cycle and depth limits"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_loading_and_paths_match_php_fixtures",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::rejects_remote_http_and_https_refs",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::rejects_file_ref_traversal_outside_root",
+  "crates/laravel-rust-openapi-validator-core/tests/security.rs::rejects_circular_structural_refs_and_deep_recursive_schemas",
+  "conformance/fixtures/schema-loading-and-paths.json#load-yaml-file-with-local-ref",
+  "conformance/fixtures/schema-loading-and-paths.json#load-json-file-with-local-ref",
+]
 
 [[ability]]
 id = "schema.discriminator"
 upstream = "Discriminator keyword (stub no-op in upstream 0.24)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::schema_keywords_match_php_fixtures",
+]
 
 # ---------------------------------------------------------------------------
 # Middleware
@@ -367,11 +655,21 @@ core = false
 [[ability]]
 id = "middleware.validation"
 upstream = "PSR15\\ValidationMiddleware and ValidationMiddlewareBuilder (validates request, runs handler, validates response, wraps failures)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+  "conformance/fixtures/bodies-and-responses.json#middleware-valid-roundtrip",
+  "conformance/fixtures/bodies-and-responses.json#middleware-invalid-request-wrapped",
+  "conformance/fixtures/bodies-and-responses.json#middleware-invalid-response-wrapped",
+]
 
 [[ability]]
 id = "middleware.slim_adapter"
 upstream = "PSR15\\SlimAdapter double-pass middleware wrapper for PHP Slim"
-status = "planned"
+status = "diverged"
 core = false
+reason = "PHP Slim double-pass middleware is specific to Slim in PHP; Laravel for Rust uses native async middleware and ValidationMiddleware directly."
+tests = [
+  "crates/laravel-rust-openapi-validator-core/tests/conformance.rs::bodies_and_responses_match_php_fixtures",
+]

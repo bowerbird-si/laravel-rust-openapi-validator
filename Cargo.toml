@@ -12,8 +12,15 @@ homepage = "https://oss.bowerbird.si/openapi-validator/"
 authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
-# The framework, when a crate needs it (add `laravel-rust.workspace = true` to that crate):
-# laravel-rust = { version = "0.3", default-features = false }
+base64 = "0.22"
+laravel-rust-json-schema-core = "0.1"
+laravel-rust-uri-core = "0.1"
+regex = "1"
+# 1.0.157 is the first version without RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2"
+yaml-rust2 = "0.13"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

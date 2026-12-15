@@ -557,16 +557,18 @@ foreach ($caseFiles as $caseFile) {
         exit(1);
     }
     $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+    $decodedRaw = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
     $group = (string) $decoded['group'];
     $cases = $decoded['cases'];
+    $rawCases = $decodedRaw->cases;
 
     $fixtureCases = [];
-    foreach ($cases as $case) {
+    foreach ($cases as $idx => $case) {
         $expected = runCase($case);
         $fixtureCases[] = [
             'id' => $case['id'],
             'kind' => $case['kind'],
-            'input' => $case['input'],
+            'input' => $rawCases[$idx]->input,
             'expected' => $expected,
         ];
         $totalCases++;

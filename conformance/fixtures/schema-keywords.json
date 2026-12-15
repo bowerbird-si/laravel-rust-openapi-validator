@@ -87,7 +87,7 @@
             "id": "schema-empty-accepts-null",
             "kind": "schema",
             "input": {
-                "schema": [],
+                "schema": {},
                 "data": null
             },
             "expected": {

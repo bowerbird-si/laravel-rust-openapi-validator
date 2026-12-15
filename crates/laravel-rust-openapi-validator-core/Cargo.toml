@@ -1,0 +1,30 @@
+[package]
+name = "laravel-rust-openapi-validator-core"
+description = "Rust port of league/openapi-psr7-validator: framework-free OpenAPI 3.0 and 3.1 HTTP request and response validator. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-openapi-validator-core"
+readme = "README.md"
+keywords = ["laravel", "openapi", "validator", "league", "http"]
+categories = ["web-programming"]
+include = ["src/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+base64.workspace = true
+laravel-rust-json-schema-core.workspace = true
+laravel-rust-uri-core.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+yaml-rust2.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

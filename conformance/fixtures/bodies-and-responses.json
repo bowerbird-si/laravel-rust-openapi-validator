@@ -482,7 +482,7 @@
                 },
                 "response": {
                     "status": 200,
-                    "headers": [],
+                    "headers": {},
                     "body": ""
                 }
             },
@@ -663,7 +663,7 @@
                 },
                 "response": {
                     "status": 200,
-                    "headers": [],
+                    "headers": {},
                     "body": ""
                 }
             },
