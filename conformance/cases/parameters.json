@@ -1,0 +1,332 @@
+{
+  "group": "parameters",
+  "cases": [
+    {
+      "id": "param-path-valid-integer-coercion",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Params\n  version: 1.0.0\npaths:\n  /users/{id}:\n    parameters:\n      - name: id\n        in: path\n        required: true\n        schema:\n          type: string\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n            minimum: 1\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/users/42"
+        }
+      }
+    },
+    {
+      "id": "param-path-invalid-integer",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Params\n  version: 1.0.0\npaths:\n  /users/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/users/not-a-number"
+        }
+      }
+    },
+    {
+      "id": "param-path-style-simple-array",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Simple Array\n  version: 1.0.0\npaths:\n  /ids/{ids}:\n    get:\n      parameters:\n        - name: ids\n          in: path\n          required: true\n          style: simple\n          schema:\n            type: array\n            items:\n              type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/ids/1,2,3"
+        }
+      }
+    },
+    {
+      "id": "param-path-style-label-no-explode",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Label\n  version: 1.0.0\npaths:\n  /colors/{colors}:\n    get:\n      parameters:\n        - name: colors\n          in: path\n          required: true\n          style: label\n          explode: false\n          schema:\n            type: array\n            items:\n              type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/colors/.red,green,blue"
+        }
+      }
+    },
+    {
+      "id": "param-path-style-label-explode",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Label Explode\n  version: 1.0.0\npaths:\n  /colors/{colors}:\n    get:\n      parameters:\n        - name: colors\n          in: path\n          required: true\n          style: label\n          explode: true\n          schema:\n            type: array\n            items:\n              type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/colors/.red.green.blue"
+        }
+      }
+    },
+    {
+      "id": "param-path-style-label-missing-dot-fails",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Label Fail\n  version: 1.0.0\npaths:\n  /colors/{colors}:\n    get:\n      parameters:\n        - name: colors\n          in: path\n          required: true\n          style: label\n          explode: false\n          schema:\n            type: array\n            items:\n              type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/colors/red,green"
+        }
+      }
+    },
+    {
+      "id": "param-path-style-matrix-no-explode",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Matrix\n  version: 1.0.0\npaths:\n  /tags/{tags}:\n    get:\n      parameters:\n        - name: tags\n          in: path\n          required: true\n          style: matrix\n          explode: false\n          schema:\n            type: array\n            items:\n              type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/tags/;tags=3,4,5"
+        }
+      }
+    },
+    {
+      "id": "param-path-style-matrix-explode",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Path Matrix Explode\n  version: 1.0.0\npaths:\n  /tags/{tags}:\n    get:\n      parameters:\n        - name: tags\n          in: path\n          required: true\n          style: matrix\n          explode: true\n          schema:\n            type: array\n            items:\n              type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/tags/;tags=3;tags=4;tags=5"
+        }
+      }
+    },
+    {
+      "id": "param-query-required-missing",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query Params\n  version: 1.0.0\npaths:\n  /search:\n    get:\n      parameters:\n        - name: q\n          in: query\n          required: true\n          schema:\n            type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/search"
+        }
+      }
+    },
+    {
+      "id": "param-query-coercion-bool-int-number",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query Coercion\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: active\n          in: query\n          schema:\n            type: boolean\n        - name: archived\n          in: query\n          schema:\n            type: boolean\n        - name: limit\n          in: query\n          schema:\n            type: integer\n        - name: price\n          in: query\n          schema:\n            type: number\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items?active=true&archived=0&limit=25&price=19.95&extra=ignored"
+        }
+      }
+    },
+    {
+      "id": "param-query-coercion-bool-invalid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query Bool Fail\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: active\n          in: query\n          schema:\n            type: boolean\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items?active=maybe"
+        }
+      }
+    },
+    {
+      "id": "param-query-style-form-no-explode",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query Form\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: ids\n          in: query\n          style: form\n          explode: false\n          schema:\n            type: array\n            items:\n              type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items?ids=10,20,30"
+        }
+      }
+    },
+    {
+      "id": "param-query-style-space-delimited",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query SpaceDelimited\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: tags\n          in: query\n          style: spaceDelimited\n          explode: false\n          schema:\n            type: array\n            items:\n              type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items?tags=alpha%20beta%20gamma"
+        }
+      }
+    },
+    {
+      "id": "param-query-style-pipe-delimited",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query PipeDelimited\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: codes\n          in: query\n          style: pipeDelimited\n          explode: false\n          schema:\n            type: array\n            items:\n              type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items?codes=100|200|300"
+        }
+      }
+    },
+    {
+      "id": "param-query-style-deep-object",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query DeepObject\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: filter\n          in: query\n          style: deepObject\n          explode: true\n          schema:\n            type: object\n            required:\n              - minPrice\n            properties:\n              minPrice:\n                type: integer\n              inStock:\n                type: boolean\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items?filter[minPrice]=50&filter[inStock]=true"
+        }
+      }
+    },
+    {
+      "id": "param-query-content-json-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query JSON Content\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: filter\n          in: query\n          content:\n            application/json:\n              schema:\n                type: object\n                required:\n                  - status\n                properties:\n                  status:\n                    type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items",
+          "query_params": {
+            "filter": "{\"status\":\"open\"}"
+          }
+        }
+      }
+    },
+    {
+      "id": "param-query-content-json-malformed",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Query JSON Content Invalid\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: filter\n          in: query\n          content:\n            application/json:\n              schema:\n                type: object\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items",
+          "query_params": {
+            "filter": "{not-json"
+          }
+        }
+      }
+    },
+    {
+      "id": "param-header-required-missing",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Header Params\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: X-Request-Id\n          in: header\n          required: true\n          schema:\n            type: string\n            format: uuid\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items"
+        }
+      }
+    },
+    {
+      "id": "param-header-case-insensitive-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Header Case\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: X-Request-Id\n          in: header\n          required: true\n          schema:\n            type: string\n            format: uuid\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items",
+          "headers": {
+            "x-request-id": "550e8400-e29b-41d4-a716-446655440000"
+          }
+        }
+      }
+    },
+    {
+      "id": "param-header-invalid-schema",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Header Invalid\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      parameters:\n        - name: X-Page-Size\n          in: header\n          required: true\n          schema:\n            type: integer\n            maximum: 100\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items",
+          "headers": {
+            "X-Page-Size": "250"
+          }
+        }
+      }
+    },
+    {
+      "id": "param-cookie-server-request-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Cookie ServerRequest\n  version: 1.0.0\npaths:\n  /session:\n    get:\n      parameters:\n        - name: debug\n          in: cookie\n          required: true\n          schema:\n            type: integer\n            enum: [0, 1]\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/session",
+          "cookie_params": { "debug": "1" }
+        }
+      }
+    },
+    {
+      "id": "param-cookie-server-request-missing",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Cookie Missing\n  version: 1.0.0\npaths:\n  /session:\n    get:\n      parameters:\n        - name: sid\n          in: cookie\n          required: true\n          schema:\n            type: string\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/session"
+        }
+      }
+    },
+    {
+      "id": "param-cookie-psr7-request-header-valid",
+      "kind": "request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Cookie Request Header\n  version: 1.0.0\npaths:\n  /session:\n    get:\n      parameters:\n        - name: theme\n          in: cookie\n          required: true\n          schema:\n            type: string\n            enum: [light, dark]\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/session",
+          "headers": { "Cookie": "other=abc; theme=dark" }
+        }
+      }
+    },
+    {
+      "id": "param-cookie-psr7-request-header-invalid",
+      "kind": "request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Cookie Request Header Invalid\n  version: 1.0.0\npaths:\n  /session:\n    get:\n      parameters:\n        - name: theme\n          in: cookie\n          required: true\n          schema:\n            type: string\n            enum: [light, dark]\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/session",
+          "headers": { "Cookie": "theme=neon" }
+        }
+      }
+    }
+  ]
+}

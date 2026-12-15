@@ -1,0 +1,407 @@
+{
+  "group": "schema-keywords",
+  "cases": [
+    {
+      "id": "schema-nullable-true-accepts-null",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "nullable": true, "minLength": 5 },
+        "data": null
+      }
+    },
+    {
+      "id": "schema-nullable-false-rejects-null",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "nullable": false },
+        "data": null
+      }
+    },
+    {
+      "id": "schema-nullable-default-on-typed-schema-rejects-null",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string" },
+        "data": null
+      }
+    },
+    {
+      "id": "schema-nullable-oas31-type-array-accepts-null",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": ["string", "null"] },
+        "data": null
+      }
+    },
+    {
+      "id": "schema-empty-accepts-null",
+      "kind": "schema",
+      "input": {
+        "schema": {},
+        "data": null
+      }
+    },
+    {
+      "id": "schema-type-mismatch-integer",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "integer" },
+        "data": "42"
+      }
+    },
+    {
+      "id": "schema-type-number-accepts-int-and-float",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "number" },
+        "data": 42
+      }
+    },
+    {
+      "id": "schema-type-unknown-invalid-schema",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "decimal" },
+        "data": 1
+      }
+    },
+    {
+      "id": "schema-minimum-exclusive-rejects-equal",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "integer", "minimum": 10, "exclusiveMinimum": true },
+        "data": 10
+      }
+    },
+    {
+      "id": "schema-maximum-inclusive-accepts-equal",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "integer", "maximum": 10, "exclusiveMaximum": false },
+        "data": 10
+      }
+    },
+    {
+      "id": "schema-maximum-exclusive-rejects-equal",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "integer", "maximum": 10, "exclusiveMaximum": true },
+        "data": 10
+      }
+    },
+    {
+      "id": "schema-multiple-of-valid-float",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "number", "multipleOf": 0.5 },
+        "data": 2.5
+      }
+    },
+    {
+      "id": "schema-multiple-of-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "number", "multipleOf": 3 },
+        "data": 10
+      }
+    },
+    {
+      "id": "schema-min-max-length-multibyte-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "data": "café"
+      }
+    },
+    {
+      "id": "schema-max-length-exceeded",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "maxLength": 3 },
+        "data": "abcd"
+      }
+    },
+    {
+      "id": "schema-pattern-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "pattern": "^[A-Z]{2}-[0-9]{3}$" },
+        "data": "AB-123"
+      }
+    },
+    {
+      "id": "schema-pattern-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "pattern": "^[A-Z]{2}-[0-9]{3}$" },
+        "data": "ab-123"
+      }
+    },
+    {
+      "id": "schema-array-min-max-unique-items-valid",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "integer" }
+        },
+        "data": [1, 2, 3]
+      }
+    },
+    {
+      "id": "schema-array-unique-items-duplicate-fails",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "integer" }
+        },
+        "data": [1, 2, 1]
+      }
+    },
+    {
+      "id": "schema-array-item-nested-breadcrumb",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "score": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        "data": { "rows": [{ "score": 5 }, { "score": -1 }] }
+      }
+    },
+    {
+      "id": "schema-object-min-max-properties-fails",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "object", "maxProperties": 1 },
+        "data": { "a": 1, "b": 2 }
+      }
+    },
+    {
+      "id": "schema-object-additional-properties-false-fails",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": { "a": { "type": "string" } },
+          "additionalProperties": false
+        },
+        "data": { "a": "ok", "extra": "nope" }
+      }
+    },
+    {
+      "id": "schema-object-additional-properties-schema-validates-values",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": { "known": { "type": "string" } },
+          "additionalProperties": { "type": "integer" }
+        },
+        "data": { "known": "ok", "extra": "not-int" }
+      }
+    },
+    {
+      "id": "schema-readonly-required-skipped-on-request",
+      "kind": "schema",
+      "input": {
+        "strategy": "request",
+        "schema": {
+          "type": "object",
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "type": "integer", "readOnly": true },
+            "name": { "type": "string" }
+          }
+        },
+        "data": { "name": "example" }
+      }
+    },
+    {
+      "id": "schema-readonly-required-enforced-on-response",
+      "kind": "schema",
+      "input": {
+        "strategy": "response",
+        "schema": {
+          "type": "object",
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "type": "integer", "readOnly": true },
+            "name": { "type": "string" }
+          }
+        },
+        "data": { "name": "example" }
+      }
+    },
+    {
+      "id": "schema-writeonly-required-skipped-on-response",
+      "kind": "schema",
+      "input": {
+        "strategy": "response",
+        "schema": {
+          "type": "object",
+          "required": ["password", "name"],
+          "properties": {
+            "password": { "type": "string", "writeOnly": true },
+            "name": { "type": "string" }
+          }
+        },
+        "data": { "name": "example" }
+      }
+    },
+    {
+      "id": "schema-writeonly-required-enforced-on-request",
+      "kind": "schema",
+      "input": {
+        "strategy": "request",
+        "schema": {
+          "type": "object",
+          "required": ["password", "name"],
+          "properties": {
+            "password": { "type": "string", "writeOnly": true },
+            "name": { "type": "string" }
+          }
+        },
+        "data": { "name": "example" }
+      }
+    },
+    {
+      "id": "schema-enum-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "enum": ["draft", "published"] },
+        "data": "draft"
+      }
+    },
+    {
+      "id": "schema-enum-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "enum": ["draft", "published"] },
+        "data": "archived"
+      }
+    },
+    {
+      "id": "schema-allof-valid",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "allOf": [
+            { "type": "object", "required": ["a"], "properties": { "a": { "type": "string" } } },
+            { "type": "object", "required": ["b"], "properties": { "b": { "type": "integer" } } }
+          ]
+        },
+        "data": { "a": "x", "b": 1 }
+      }
+    },
+    {
+      "id": "schema-allof-fails-second",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "allOf": [
+            { "type": "object", "required": ["a"], "properties": { "a": { "type": "string" } } },
+            { "type": "object", "required": ["b"], "properties": { "b": { "type": "integer" } } }
+          ]
+        },
+        "data": { "a": "x" }
+      }
+    },
+    {
+      "id": "schema-anyof-valid",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "anyOf": [
+            { "type": "string", "minLength": 5 },
+            { "type": "integer", "minimum": 10 }
+          ]
+        },
+        "data": 12
+      }
+    },
+    {
+      "id": "schema-anyof-none-match",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "anyOf": [
+            { "type": "string", "minLength": 5 },
+            { "type": "integer", "minimum": 10 }
+          ]
+        },
+        "data": 3
+      }
+    },
+    {
+      "id": "schema-oneof-exactly-one-valid",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "oneOf": [
+            { "type": "integer", "multipleOf": 5 },
+            { "type": "integer", "multipleOf": 3 }
+          ]
+        },
+        "data": 10
+      }
+    },
+    {
+      "id": "schema-oneof-too-many-valid",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "oneOf": [
+            { "type": "integer", "multipleOf": 5 },
+            { "type": "integer", "multipleOf": 3 }
+          ]
+        },
+        "data": 15
+      }
+    },
+    {
+      "id": "schema-oneof-none-valid",
+      "kind": "schema",
+      "input": {
+        "schema": {
+          "oneOf": [
+            { "type": "integer", "multipleOf": 5 },
+            { "type": "integer", "multipleOf": 3 }
+          ]
+        },
+        "data": 7
+      }
+    },
+    {
+      "id": "schema-not-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "not": { "type": "string" } },
+        "data": 42
+      }
+    },
+    {
+      "id": "schema-not-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "not": { "type": "string" } },
+        "data": "forbidden"
+      }
+    }
+  ]
+}

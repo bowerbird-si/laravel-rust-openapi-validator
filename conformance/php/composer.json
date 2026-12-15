@@ -4,10 +4,15 @@
     "type": "project",
     "license": "MIT",
     "require": {
-        "php": "^8.4",
-        "league/openapi-psr7-validator": "0.24"
+        "php": "^8.4 || ^8.5",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "guzzlehttp/psr7": "^2.7",
+        "league/openapi-psr7-validator": "0.24",
+        "symfony/cache": "^7.0 || ^8.0"
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+        "allow-plugins": {}
     }
 }

@@ -1,0 +1,740 @@
+{
+    "generator": "conformance/php/generate.php",
+    "group": "bodies-and-responses",
+    "php_version": "8.5",
+    "upstream": {
+        "package": "league/openapi-psr7-validator",
+        "version": "0.24"
+    },
+    "cases": [
+        {
+            "id": "body-json-valid-with-charset-param",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Body JSON\n  version: 1.0.0\npaths:\n  /widgets:\n    post:\n      requestBody:\n        required: true\n        content:\n          application/json:\n            schema:\n              type: object\n              required:\n                - name\n              properties:\n                name:\n                  type: string\n                count:\n                  type: integer\n      responses:\n        '201':\n          description: Created\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/widgets",
+                    "headers": {
+                        "Content-Type": "application/json; charset=utf-8"
+                    },
+                    "body": "{\"name\":\"sprocket\",\"count\":3}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/widgets",
+                    "method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "body-json-vendor-plus-json-valid",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Vendor JSON\n  version: 1.0.0\npaths:\n  /widgets:\n    post:\n      requestBody:\n        content:\n          application/vnd.example+json:\n            schema:\n              type: object\n              required:\n                - id\n              properties:\n                id:\n                  type: integer\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/widgets",
+                    "headers": {
+                        "Content-Type": "application/vnd.example+json"
+                    },
+                    "body": "{\"id\":7}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/widgets",
+                    "method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "body-json-malformed-fails",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Malformed JSON\n  version: 1.0.0\npaths:\n  /widgets:\n    post:\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: object\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/widgets",
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{broken"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidBody",
+                    "message": "JSON parsing failed with \"Syntax error\" for Request [post /widgets]",
+                    "address": {
+                        "path": "/widgets",
+                        "method": "post"
+                    },
+                    "verbose_message": "JSON parsing failed with \"Syntax error\" for Request [post /widgets]"
+                }
+            }
+        },
+        {
+            "id": "body-missing-content-type-header-fails",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Missing Content-Type\n  version: 1.0.0\npaths:\n  /widgets:\n    post:\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: object\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/widgets",
+                    "body": "{}"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidHeaders",
+                    "message": "Missing required header \"Content-Type\" for Request [post /widgets]",
+                    "address": {
+                        "path": "/widgets",
+                        "method": "post"
+                    },
+                    "verbose_message": "Missing required header \"Content-Type\" for Request [post /widgets]"
+                }
+            }
+        },
+        {
+            "id": "body-unexpected-content-type-fails",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Unexpected Content-Type\n  version: 1.0.0\npaths:\n  /widgets:\n    post:\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: object\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/widgets",
+                    "headers": {
+                        "Content-Type": "text/plain"
+                    },
+                    "body": "hello"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidHeaders",
+                    "message": "Content-Type \"text/plain\" is not expected for Request [post /widgets]",
+                    "address": {
+                        "path": "/widgets",
+                        "method": "post"
+                    },
+                    "verbose_message": "Content-Type \"text/plain\" is not expected for Request [post /widgets]"
+                }
+            }
+        },
+        {
+            "id": "body-wildcard-content-type-precedence",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Wildcard Content-Type\n  version: 1.0.0\npaths:\n  /echo:\n    post:\n      requestBody:\n        content:\n          text/*:\n            schema:\n              type: string\n              minLength: 3\n          '*/*':\n            schema:\n              type: string\n              minLength: 10\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/echo",
+                    "headers": {
+                        "Content-Type": "text/plain"
+                    },
+                    "body": "abcde"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/echo",
+                    "method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "body-form-urlencoded-valid",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Form Urlencoded\n  version: 1.0.0\npaths:\n  /login:\n    post:\n      requestBody:\n        content:\n          application/x-www-form-urlencoded:\n            schema:\n              type: object\n              required:\n                - username\n                - remember\n              properties:\n                username:\n                  type: string\n                attempts:\n                  type: integer\n                remember:\n                  type: boolean\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/login",
+                    "headers": {
+                        "Content-Type": "application/x-www-form-urlencoded"
+                    },
+                    "body": "username=demo&attempts=2&remember=true"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/login",
+                    "method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "body-form-urlencoded-invalid-field",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Form Urlencoded Invalid\n  version: 1.0.0\npaths:\n  /login:\n    post:\n      requestBody:\n        content:\n          application/x-www-form-urlencoded:\n            schema:\n              type: object\n              required:\n                - attempts\n              properties:\n                attempts:\n                  type: integer\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/login",
+                    "headers": {
+                        "Content-Type": "application/x-www-form-urlencoded"
+                    },
+                    "body": "attempts=nope"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidBody",
+                    "message": "Body does not match schema for content-type \"application/x-www-form-urlencoded\" for Request [post /login]",
+                    "address": {
+                        "path": "/login",
+                        "method": "post"
+                    },
+                    "verbose_message": "Body does not match schema for content-type \"application/x-www-form-urlencoded\" for Request [post /login]. [Value expected to be 'integer', but 'string' given in attempts]",
+                    "cause": {
+                        "class": "TypeMismatch",
+                        "message": "Value expected to be 'integer', but 'string' given.",
+                        "breadcrumb": [
+                            "attempts"
+                        ],
+                        "keyword": "type"
+                    }
+                }
+            }
+        },
+        {
+            "id": "body-multipart-plain-valid-with-encoding-and-headers",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Multipart Plain\n  version: 1.0.0\npaths:\n  /upload:\n    post:\n      requestBody:\n        content:\n          multipart/form-data:\n            schema:\n              type: object\n              required:\n                - meta\n                - payload\n              properties:\n                meta:\n                  type: object\n                  required:\n                    - tag\n                  properties:\n                    tag:\n                      type: string\n                payload:\n                  type: string\n                  format: binary\n            encoding:\n              payload:\n                contentType: text/plain, application/octet-stream\n                headers:\n                  X-Checksum:\n                    schema:\n                      type: string\n                      minLength: 4\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/upload",
+                    "headers": {
+                        "Content-Type": "multipart/form-data; boundary=BOUND123"
+                    },
+                    "body": "--BOUND123\r\nContent-Disposition: form-data; name=\"meta\"\r\nContent-Type: application/json\r\n\r\n{\"tag\":\"sample\"}\r\n--BOUND123\r\nContent-Disposition: form-data; name=\"payload\"; filename=\"file.txt\"\r\nContent-Type: text/plain; charset=utf-8\r\nX-Checksum: abcd\r\n\r\nhello world\r\n--BOUND123--\r\n"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/upload",
+                    "method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "body-multipart-plain-wrong-part-content-type",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Multipart Bad Encoding\n  version: 1.0.0\npaths:\n  /upload:\n    post:\n      requestBody:\n        content:\n          multipart/form-data:\n            schema:\n              type: object\n              required:\n                - payload\n              properties:\n                payload:\n                  type: string\n                  format: binary\n            encoding:\n              payload:\n                contentType: image/png\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/upload",
+                    "headers": {
+                        "Content-Type": "multipart/form-data; boundary=BOUND123"
+                    },
+                    "body": "--BOUND123\r\nContent-Disposition: form-data; name=\"payload\"; filename=\"doc.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--BOUND123--\r\n"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidBody",
+                    "message": "Multipart body does not match schema for part \"payload\" with content-type \"text/plain\" for Request [post /upload]",
+                    "address": {
+                        "path": "/upload",
+                        "method": "post"
+                    },
+                    "verbose_message": "Multipart body does not match schema for part \"payload\" with content-type \"text/plain\" for Request [post /upload]"
+                }
+            }
+        },
+        {
+            "id": "body-multipart-plain-missing-encoding-header",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Multipart Missing Header\n  version: 1.0.0\npaths:\n  /upload:\n    post:\n      requestBody:\n        content:\n          multipart/form-data:\n            schema:\n              type: object\n              required:\n                - payload\n              properties:\n                payload:\n                  type: string\n                  format: binary\n            encoding:\n              payload:\n                contentType: text/plain\n                headers:\n                  X-Checksum:\n                    schema:\n                      type: string\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/upload",
+                    "headers": {
+                        "Content-Type": "multipart/form-data; boundary=BOUND123"
+                    },
+                    "body": "--BOUND123\r\nContent-Disposition: form-data; name=\"payload\"; filename=\"doc.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--BOUND123--\r\n"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidHeaders",
+                    "message": "Missing required header \"X-Checksum\" for Request [post /upload] in multipart \"payload\"",
+                    "address": {
+                        "path": "/upload",
+                        "method": "post"
+                    },
+                    "verbose_message": "Missing required header \"X-Checksum\" for Request [post /upload] in multipart \"payload\""
+                }
+            }
+        },
+        {
+            "id": "body-multipart-parsed-server-request-valid",
+            "kind": "server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Multipart Parsed\n  version: 1.0.0\npaths:\n  /upload:\n    post:\n      requestBody:\n        content:\n          multipart/form-data:\n            schema:\n              type: object\n              required:\n                - title\n                - avatar\n              properties:\n                title:\n                  type: string\n                avatar:\n                  type: string\n                  format: binary\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "/upload",
+                    "headers": {
+                        "Content-Type": "multipart/form-data; boundary=BOUND123"
+                    },
+                    "parsed_body": {
+                        "title": "Sample Upload"
+                    },
+                    "uploaded_files": {
+                        "avatar": {
+                            "content": "synthetic-bytes",
+                            "filename": "sample.bin",
+                            "media_type": "application/octet-stream"
+                        }
+                    }
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/upload",
+                    "method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "response-exact-status-valid",
+            "kind": "response",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Response API\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      responses:\n        '200':\n          description: OK\n          headers:\n            X-Total-Count:\n              required: true\n              schema:\n                type: integer\n          content:\n            application/json:\n              schema:\n                type: array\n                items:\n                  type: string\n"
+                },
+                "address": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "response": {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": "application/json",
+                        "X-Total-Count": "2"
+                    },
+                    "body": "[\"a\",\"b\"]"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "response-range-2xx-and-default-fallback",
+            "kind": "response",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Response Ranges\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      responses:\n        2XX:\n          description: Success\n          content:\n            application/json:\n              schema:\n                type: object\n                required:\n                  - ok\n                properties:\n                  ok:\n                    type: boolean\n        default:\n          description: Fallback\n          content:\n            application/json:\n              schema:\n                type: object\n                required:\n                  - error\n                properties:\n                  error:\n                    type: string\n"
+                },
+                "address": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "response": {
+                    "status": 202,
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{\"ok\":true}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "response-default-status-fallback",
+            "kind": "response",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Response Default\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      responses:\n        '200':\n          description: OK\n        default:\n          description: Error\n          content:\n            application/json:\n              schema:\n                type: object\n                required:\n                  - error\n                properties:\n                  error:\n                    type: string\n"
+                },
+                "address": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "response": {
+                    "status": 418,
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{\"error\":\"synthetic error\"}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "response-unknown-status-code-fails",
+            "kind": "response",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Response NoCode\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "address": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "response": {
+                    "status": 500,
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{}"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "NoResponseCode",
+                    "message": "OpenAPI spec contains no such operation [/items,get,500]",
+                    "address": {
+                        "path": "/items",
+                        "method": "get",
+                        "response_code": 500
+                    }
+                }
+            }
+        },
+        {
+            "id": "response-missing-required-header-fails",
+            "kind": "response",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Response Missing Header\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      responses:\n        '200':\n          description: OK\n          headers:\n            X-Trace:\n              required: true\n              schema:\n                type: string\n"
+                },
+                "address": {
+                    "path": "/items",
+                    "method": "get"
+                },
+                "response": {
+                    "status": 200,
+                    "headers": [],
+                    "body": ""
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidHeaders",
+                    "message": "Missing required header \"X-Trace\" for Response [get /items 200]",
+                    "address": {
+                        "path": "/items",
+                        "method": "get",
+                        "response_code": 200
+                    },
+                    "verbose_message": "Missing required header \"X-Trace\" for Response [get /items 200]"
+                }
+            }
+        },
+        {
+            "id": "routed-server-request-valid",
+            "kind": "routed_server_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Routed API\n  version: 1.0.0\npaths:\n  /orders/{orderId}:\n    get:\n      parameters:\n        - name: orderId\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "address": {
+                    "path": "/orders/{orderId}",
+                    "method": "get"
+                },
+                "request": {
+                    "method": "GET",
+                    "uri": "/orders/55"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/orders/{orderId}",
+                    "method": "get"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "callback-request-valid",
+            "kind": "callback_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Callback API\n  version: 1.0.0\npaths:\n  /subscribe:\n    post:\n      callbacks:\n        onEvent:\n          '{$request.body#/callbackUrl}':\n            post:\n              requestBody:\n                content:\n                  application/json:\n                    schema:\n                      type: object\n                      required:\n                        - event\n                      properties:\n                        event:\n                          type: string\n              responses:\n                '200':\n                  description: Ack\n                  content:\n                    application/json:\n                      schema:\n                        type: object\n                        required:\n                          - received\n                        properties:\n                          received:\n                            type: boolean\n      responses:\n        '201':\n          description: Subscribed\n"
+                },
+                "address": {
+                    "path": "/subscribe",
+                    "method": "post",
+                    "callback_name": "onEvent",
+                    "callback_method": "post"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "https://client.example.test/hook",
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{\"event\":\"order.created\"}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/subscribe",
+                    "method": "post",
+                    "callback_name": "onEvent",
+                    "callback_method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "callback-response-valid",
+            "kind": "callback_response",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Callback Response API\n  version: 1.0.0\npaths:\n  /subscribe:\n    post:\n      callbacks:\n        onEvent:\n          '{$request.body#/callbackUrl}':\n            post:\n              responses:\n                '200':\n                  description: Ack\n                  content:\n                    application/json:\n                      schema:\n                        type: object\n                        required:\n                          - received\n                        properties:\n                          received:\n                            type: boolean\n      responses:\n        '201':\n          description: Subscribed\n"
+                },
+                "address": {
+                    "path": "/subscribe",
+                    "method": "post",
+                    "callback_name": "onEvent",
+                    "callback_method": "post"
+                },
+                "response": {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{\"received\":true}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": {
+                    "path": "/subscribe",
+                    "method": "post",
+                    "callback_name": "onEvent",
+                    "callback_method": "post"
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "callback-missing-fails",
+            "kind": "callback_request",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Callback Missing\n  version: 1.0.0\npaths:\n  /subscribe:\n    post:\n      responses:\n        '201':\n          description: Subscribed\n"
+                },
+                "address": {
+                    "path": "/subscribe",
+                    "method": "post",
+                    "callback_name": "unknownHook",
+                    "callback_method": "post"
+                },
+                "request": {
+                    "method": "POST",
+                    "uri": "https://client.example.test/hook"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "NoCallback",
+                    "message": "OpenAPI spec contains no such callback [/subscribe,post,unknownHook,post]",
+                    "address": {
+                        "path": "/subscribe",
+                        "method": "post"
+                    }
+                }
+            }
+        },
+        {
+            "id": "middleware-valid-roundtrip",
+            "kind": "middleware",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Middleware API\n  version: 1.0.0\npaths:\n  /greet:\n    get:\n      parameters:\n        - name: name\n          in: query\n          required: true\n          schema:\n            type: string\n      responses:\n        '200':\n          description: OK\n          content:\n            application/json:\n              schema:\n                type: object\n                required:\n                  - message\n                properties:\n                  message:\n                    type: string\n"
+                },
+                "request": {
+                    "method": "GET",
+                    "uri": "/greet?name=world"
+                },
+                "response": {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{\"message\":\"hello world\"}"
+                }
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "result": {
+                    "status": 200
+                },
+                "error": null
+            }
+        },
+        {
+            "id": "middleware-invalid-request-wrapped",
+            "kind": "middleware",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Middleware Invalid Req\n  version: 1.0.0\npaths:\n  /greet:\n    get:\n      parameters:\n        - name: name\n          in: query\n          required: true\n          schema:\n            type: string\n      responses:\n        '200':\n          description: OK\n"
+                },
+                "request": {
+                    "method": "GET",
+                    "uri": "/greet"
+                },
+                "response": {
+                    "status": 200,
+                    "headers": [],
+                    "body": ""
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidServerRequestMessage",
+                    "message": "Server Request message failed validation",
+                    "cause": {
+                        "class": "InvalidQueryArgs",
+                        "message": "Missing required argument \"name\" for Request [get /greet]",
+                        "address": {
+                            "path": "/greet",
+                            "method": "get"
+                        },
+                        "verbose_message": "Missing required argument \"name\" for Request [get /greet]",
+                        "cause": {
+                            "class": "RequiredParameterMissing",
+                            "message": "",
+                            "parameter": "name"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "id": "middleware-invalid-response-wrapped",
+            "kind": "middleware",
+            "input": {
+                "spec": {
+                    "yaml": "openapi: 3.0.2\ninfo:\n  title: Middleware Invalid Res\n  version: 1.0.0\npaths:\n  /greet:\n    get:\n      responses:\n        '200':\n          description: OK\n          content:\n            application/json:\n              schema:\n                type: object\n                required:\n                  - message\n                properties:\n                  message:\n                    type: string\n"
+                },
+                "request": {
+                    "method": "GET",
+                    "uri": "/greet"
+                },
+                "response": {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": "{}"
+                }
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "InvalidResponseMessage",
+                    "message": "Response message failed validation",
+                    "cause": {
+                        "class": "InvalidBody",
+                        "message": "Body does not match schema for content-type \"application/json\" for Response [get /greet 200]",
+                        "address": {
+                            "path": "/greet",
+                            "method": "get",
+                            "response_code": 200
+                        },
+                        "verbose_message": "Body does not match schema for content-type \"application/json\" for Response [get /greet 200]. [Keyword validation failed: Required property 'message' must be present in the object in message]",
+                        "cause": {
+                            "class": "KeywordMismatch",
+                            "message": "Keyword validation failed: Required property 'message' must be present in the object",
+                            "breadcrumb": [
+                                "message"
+                            ],
+                            "keyword": "required"
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}

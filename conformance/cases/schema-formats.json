@@ -1,0 +1,203 @@
+{
+  "group": "schema-formats",
+  "cases": [
+    {
+      "id": "format-byte-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "byte" },
+        "data": "U3dhZ2dlciByb2Nrcw=="
+      }
+    },
+    {
+      "id": "format-byte-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "byte" },
+        "data": "YWJ"
+      }
+    },
+    {
+      "id": "format-date-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "date" },
+        "data": "2026-12-15"
+      }
+    },
+    {
+      "id": "format-date-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "date" },
+        "data": "2026-02-30"
+      }
+    },
+    {
+      "id": "format-datetime-valid-z",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "date-time" },
+        "data": "2026-12-15T12:30:00Z"
+      }
+    },
+    {
+      "id": "format-datetime-valid-fractional-offset",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "date-time" },
+        "data": "2026-12-15T12:30:00.123456+01:00"
+      }
+    },
+    {
+      "id": "format-datetime-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "date-time" },
+        "data": "2026-12-15"
+      }
+    },
+    {
+      "id": "format-email-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "email" },
+        "data": "user@example.com"
+      }
+    },
+    {
+      "id": "format-email-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "email" },
+        "data": "not-an-email"
+      }
+    },
+    {
+      "id": "format-hostname-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "hostname" },
+        "data": "api.example.com"
+      }
+    },
+    {
+      "id": "format-hostname-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "hostname" },
+        "data": "a..b"
+      }
+    },
+    {
+      "id": "format-uri-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "uri" },
+        "data": "https://api.example.com/v1/items?page=1#top"
+      }
+    },
+    {
+      "id": "format-uri-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "uri" },
+        "data": "http://[::1"
+      }
+    },
+    {
+      "id": "format-uuid-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "uuid" },
+        "data": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "id": "format-uuid-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "uuid" },
+        "data": "not-a-uuid"
+      }
+    },
+    {
+      "id": "format-ipv4-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "ipv4" },
+        "data": "203.0.113.10"
+      }
+    },
+    {
+      "id": "format-ipv4-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "ipv4" },
+        "data": "999.0.0.1"
+      }
+    },
+    {
+      "id": "format-ipv6-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "ipv6" },
+        "data": "2001:db8::1"
+      }
+    },
+    {
+      "id": "format-ipv6-invalid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "ipv6" },
+        "data": "203.0.113.10"
+      }
+    },
+    {
+      "id": "format-number-float-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "number", "format": "float" },
+        "data": 3.14
+      }
+    },
+    {
+      "id": "format-number-double-valid",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "number", "format": "double" },
+        "data": 2.718281828
+      }
+    },
+    {
+      "id": "format-unknown-ignored",
+      "kind": "schema",
+      "input": {
+        "schema": { "type": "string", "format": "x-custom-unregistered" },
+        "data": "anything"
+      }
+    },
+    {
+      "id": "format-custom-registered-valid",
+      "kind": "schema",
+      "input": {
+        "custom_formats": [
+          { "type": "string", "format": "x-prefix", "prefix": "syn_" }
+        ],
+        "schema": { "type": "string", "format": "x-prefix" },
+        "data": "syn_001"
+      }
+    },
+    {
+      "id": "format-custom-registered-invalid",
+      "kind": "schema",
+      "input": {
+        "custom_formats": [
+          { "type": "string", "format": "x-prefix", "prefix": "syn_" }
+        ],
+        "schema": { "type": "string", "format": "x-prefix" },
+        "data": "other_001"
+      }
+    }
+  ]
+}

@@ -1,0 +1,469 @@
+{
+    "generator": "conformance/php/generate.php",
+    "group": "schema-formats",
+    "php_version": "8.5",
+    "upstream": {
+        "package": "league/openapi-psr7-validator",
+        "version": "0.24"
+    },
+    "cases": [
+        {
+            "id": "format-byte-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "byte"
+                },
+                "data": "U3dhZ2dlciByb2Nrcw=="
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-byte-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "byte"
+                },
+                "data": "YWJ"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value 'YWJ' does not match format byte of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "byte"
+                }
+            }
+        },
+        {
+            "id": "format-date-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "date"
+                },
+                "data": "2026-12-15"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-date-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "date"
+                },
+                "data": "2026-02-30"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value '2026-02-30' does not match format date of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "date"
+                }
+            }
+        },
+        {
+            "id": "format-datetime-valid-z",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "data": "2026-12-15T12:30:00Z"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-datetime-valid-fractional-offset",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "data": "2026-12-15T12:30:00.123456+01:00"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-datetime-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "data": "2026-12-15"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value '2026-12-15' does not match format date-time of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "date-time"
+                }
+            }
+        },
+        {
+            "id": "format-email-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "email"
+                },
+                "data": "user@example.com"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-email-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "email"
+                },
+                "data": "not-an-email"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value 'not-an-email' does not match format email of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "email"
+                }
+            }
+        },
+        {
+            "id": "format-hostname-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "hostname"
+                },
+                "data": "api.example.com"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-hostname-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "hostname"
+                },
+                "data": "a..b"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value 'a..b' does not match format hostname of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "hostname"
+                }
+            }
+        },
+        {
+            "id": "format-uri-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "uri"
+                },
+                "data": "https://api.example.com/v1/items?page=1#top"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-uri-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "uri"
+                },
+                "data": "http://[::1"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value 'http://[::1' does not match format uri of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "uri"
+                }
+            }
+        },
+        {
+            "id": "format-uuid-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "data": "550e8400-e29b-41d4-a716-446655440000"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-uuid-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "data": "not-a-uuid"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value 'not-a-uuid' does not match format uuid of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "uuid"
+                }
+            }
+        },
+        {
+            "id": "format-ipv4-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "ipv4"
+                },
+                "data": "203.0.113.10"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-ipv4-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "ipv4"
+                },
+                "data": "999.0.0.1"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value '999.0.0.1' does not match format ipv4 of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "ipv4"
+                }
+            }
+        },
+        {
+            "id": "format-ipv6-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "ipv6"
+                },
+                "data": "2001:db8::1"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-ipv6-invalid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "ipv6"
+                },
+                "data": "203.0.113.10"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value '203.0.113.10' does not match format ipv6 of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "ipv6"
+                }
+            }
+        },
+        {
+            "id": "format-number-float-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "number",
+                    "format": "float"
+                },
+                "data": 3.14
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-number-double-valid",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "number",
+                    "format": "double"
+                },
+                "data": 2.718281828
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-unknown-ignored",
+            "kind": "schema",
+            "input": {
+                "schema": {
+                    "type": "string",
+                    "format": "x-custom-unregistered"
+                },
+                "data": "anything"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-custom-registered-valid",
+            "kind": "schema",
+            "input": {
+                "custom_formats": [
+                    {
+                        "type": "string",
+                        "format": "x-prefix",
+                        "prefix": "syn_"
+                    }
+                ],
+                "schema": {
+                    "type": "string",
+                    "format": "x-prefix"
+                },
+                "data": "syn_001"
+            },
+            "expected": {
+                "valid": true,
+                "matched_operation": null,
+                "error": null
+            }
+        },
+        {
+            "id": "format-custom-registered-invalid",
+            "kind": "schema",
+            "input": {
+                "custom_formats": [
+                    {
+                        "type": "string",
+                        "format": "x-prefix",
+                        "prefix": "syn_"
+                    }
+                ],
+                "schema": {
+                    "type": "string",
+                    "format": "x-prefix"
+                },
+                "data": "other_001"
+            },
+            "expected": {
+                "valid": false,
+                "matched_operation": null,
+                "error": {
+                    "class": "FormatMismatch",
+                    "message": "Value 'other_001' does not match format x-prefix of type string",
+                    "breadcrumb": [],
+                    "keyword": "type",
+                    "format": "x-prefix"
+                }
+            }
+        }
+    ]
+}

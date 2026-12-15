@@ -1,0 +1,259 @@
+{
+  "group": "schema-loading-and-paths",
+  "cases": [
+    {
+      "id": "load-yaml-string-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Synthetic API\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "https://api.example.test/ping"
+        }
+      }
+    },
+    {
+      "id": "load-json-string-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "json": {
+            "openapi": "3.0.2",
+            "info": { "title": "Synthetic API", "version": "1.0.0" },
+            "paths": {
+              "/health": {
+                "get": {
+                  "responses": { "200": { "description": "OK" } }
+                }
+              }
+            }
+          }
+        },
+        "request": {
+          "method": "GET",
+          "uri": "https://api.example.test/health"
+        }
+      }
+    },
+    {
+      "id": "load-yaml-file-with-local-ref",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "format": "yaml",
+          "entry": "main.yaml",
+          "files": {
+            "main.yaml": "openapi: 3.0.2\ninfo:\n  title: Synthetic Split API\n  version: 1.0.0\npaths:\n  /books:\n    $ref: './paths/books.yaml'\n",
+            "paths/books.yaml": "post:\n  requestBody:\n    required: true\n    content:\n      application/json:\n        schema:\n          $ref: '../schemas/book.yaml'\n  responses:\n    '201':\n      description: Created\n",
+            "schemas/book.yaml": "type: object\nrequired:\n  - title\nproperties:\n  title:\n    type: string\n    minLength: 1\n"
+          }
+        },
+        "request": {
+          "method": "POST",
+          "uri": "/books",
+          "headers": { "Content-Type": "application/json" },
+          "body": "{\"title\":\"Example Book\"}"
+        }
+      }
+    },
+    {
+      "id": "load-json-file-with-local-ref",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "format": "json",
+          "entry": "main.json",
+          "files": {
+            "main.json": {
+              "openapi": "3.0.2",
+              "info": { "title": "Synthetic Split JSON API", "version": "1.0.0" },
+              "paths": {
+                "/notes": {
+                  "post": {
+                    "requestBody": {
+                      "required": true,
+                      "content": {
+                        "application/json": {
+                          "schema": { "$ref": "./note.json" }
+                        }
+                      }
+                    },
+                    "responses": { "201": { "description": "Created" } }
+                  }
+                }
+              }
+            },
+            "note.json": {
+              "type": "object",
+              "required": ["body"],
+              "properties": { "body": { "type": "string" } }
+            }
+          }
+        },
+        "request": {
+          "method": "POST",
+          "uri": "/notes",
+          "headers": { "Content-Type": "application/json" },
+          "body": "{\"body\":\"Synthetic note\"}"
+        }
+      }
+    },
+    {
+      "id": "load-cache-hit-and-override-key",
+      "kind": "cache",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Cached API\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "cache_key": "synthetic-spec-v1",
+        "ttl": 60,
+        "request": {
+          "method": "GET",
+          "uri": "/ping"
+        }
+      }
+    },
+    {
+      "id": "path-trailing-slash-accepted",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Trailing Slash API\n  version: 1.0.0\npaths:\n  /items/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items/42/"
+        }
+      }
+    },
+    {
+      "id": "path-servers-root-base-path",
+      "kind": "path_finder",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Servers API\n  version: 1.0.0\nservers:\n  - url: https://api.example.com/v1\npaths:\n  /users/{id}:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "uri": "https://other.example.test/v1/users/99",
+        "method": "GET"
+      }
+    },
+    {
+      "id": "path-servers-path-and-operation-override",
+      "kind": "path_finder",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Server Overrides\n  version: 1.0.0\nservers:\n  - url: https://api.example.com/v1\npaths:\n  /reports:\n    servers:\n      - url: https://api.example.com/v2\n    get:\n      responses:\n        '200':\n          description: OK\n    post:\n      servers:\n        - url: https://api.example.com/v3\n      responses:\n        '201':\n          description: Created\n"
+        },
+        "uri": "https://api.example.com/v3/reports",
+        "method": "POST"
+      }
+    },
+    {
+      "id": "path-static-prioritized-over-parameterized",
+      "kind": "path_finder",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Priority API\n  version: 1.0.0\npaths:\n  /users/{id}:\n    get:\n      responses:\n        '200':\n          description: OK\n  /users/me:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "uri": "/users/me",
+        "method": "GET"
+      }
+    },
+    {
+      "id": "path-narrow-down-highest-exact-segments",
+      "kind": "path_finder",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Narrow API\n  version: 1.0.0\npaths:\n  /orgs/{org}/{resource}:\n    get:\n      responses:\n        '200':\n          description: OK\n  /orgs/{org}/members:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "uri": "/orgs/acme/members",
+        "method": "GET"
+      }
+    },
+    {
+      "id": "path-multiple-operations-first-valid-wins",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Ambiguous API\n  version: 1.0.0\npaths:\n  /items/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: OK\n  /items/{slug}:\n    get:\n      parameters:\n        - name: slug\n          in: path\n          required: true\n          schema:\n            type: string\n            pattern: '^[a-z-]+$'\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items/widget-alpha"
+        }
+      }
+    },
+    {
+      "id": "path-multiple-operations-all-mismatch",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Ambiguous Mismatch API\n  version: 1.0.0\npaths:\n  /items/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: OK\n  /items/{slug}:\n    get:\n      parameters:\n        - name: slug\n          in: path\n          required: true\n          schema:\n            type: string\n            pattern: '^[a-z]+$'\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/items/INVALID_99!"
+        }
+      }
+    },
+    {
+      "id": "request-no-path-error",
+      "kind": "request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: NoPath API\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/unknown"
+        }
+      }
+    },
+    {
+      "id": "request-no-operation-method-mismatch",
+      "kind": "request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: NoOperation API\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "DELETE",
+          "uri": "/ping"
+        }
+      }
+    },
+    {
+      "id": "server-request-no-operation-unknown-path",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Server NoOperation API\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/missing"
+        }
+      }
+    },
+    {
+      "id": "parse-params-valid",
+      "kind": "parse_params",
+      "input": {
+        "spec_path": "/orgs/{org}/projects/{project_id}",
+        "method": "get",
+        "url": "/orgs/acme/projects/123?tab=issues"
+      }
+    },
+    {
+      "id": "parse-params-unbalanced-braces",
+      "kind": "parse_params",
+      "input": {
+        "spec_path": "/orgs/{{org}/projects",
+        "method": "get",
+        "url": "/orgs/acme/projects"
+      }
+    }
+  ]
+}

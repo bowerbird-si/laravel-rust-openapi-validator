@@ -5,7 +5,7 @@ schema = 1
 [upstream]
 package = "league/openapi-psr7-validator"
 version = "0.24"
-commit = "10675b6eb7eb100ebe99378206272a963ed764e7"     # the full commit SHA of that release
+commit = "10675b6eb7eb100ebe99378206272a963ed764e7"
 license = "MIT"
 url = "https://github.com/thephpleague/openapi-psr7-validator"
 
@@ -15,7 +15,15 @@ image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cb
 php = "8.5"
 
 [environment.packages]
+"devizzent/cebe-php-openapi" = "1.1.6"
+"guzzlehttp/psr7" = "2.13.7"
 "league/openapi-psr7-validator" = "0.24"
+"league/uri" = "7.10.1"
+"league/uri-interfaces" = "7.10.1"
+"respect/validation" = "2.5.0"
+"riverline/multipart-parser" = "2.3.0"
+"symfony/cache" = "v8.2.1"
+"symfony/yaml" = "v8.2.1"
 
 [regenerate]
 setup = "install-php-extensions @composer >/dev/null"
@@ -23,19 +31,347 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 137
 source = "self"
 
 [parity]
 level = "partial"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# ---------------------------------------------------------------------------
+# Document loading, caching, and validator builders
+# ---------------------------------------------------------------------------
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of league/openapi-psr7-validator"
+id = "builder.from_yaml"
+upstream = "ValidatorBuilder::fromYaml(string $yaml)"
 status = "planned"
 core = true
+
+[[ability]]
+id = "builder.from_yaml_file"
+upstream = "ValidatorBuilder::fromYamlFile(string $yamlFile)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "builder.from_json"
+upstream = "ValidatorBuilder::fromJson(string $json)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "builder.from_json_file"
+upstream = "ValidatorBuilder::fromJsonFile(string $jsonFile)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "builder.from_schema"
+upstream = "ValidatorBuilder::fromSchema(OpenApi $schema)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "builder.cache"
+upstream = "ValidatorBuilder::setCache(CacheItemPoolInterface $cache, ?int $ttl) and overrideCacheKey(string $key)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "builder.get_validators"
+upstream = "ValidatorBuilder::getServerRequestValidator/getRequestValidator/getResponseValidator/getRoutedRequestValidator/getCallbackRequestValidator/getCallbackResponseValidator"
+status = "planned"
+core = true
+
+# ---------------------------------------------------------------------------
+# Path matching, servers, and operations
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "path.exact_and_templated"
+upstream = "PathFinder and OperationAddress::isPathMatchesSpec/parseParams (templated paths and trailing slash)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "path.servers_override"
+upstream = "PathFinder server base path composition with root, path-level, and operation-level server overrides"
+status = "planned"
+core = true
+
+[[ability]]
+id = "path.static_priority"
+upstream = "PathFinder prioritizes static paths and narrows equal-depth candidates by exact matching segments"
+status = "planned"
+core = true
+
+[[ability]]
+id = "path.multiple_operations_ambiguity"
+upstream = "ServerRequestValidator/RequestValidator tries multiple matching operations and throws MultipleOperationsMismatchForRequest if all fail"
+status = "planned"
+core = true
+
+[[ability]]
+id = "path.no_path_and_no_operation"
+upstream = "NoPath and NoOperation errors when path or HTTP method is missing from the spec"
+status = "planned"
+core = true
+
+[[ability]]
+id = "path.unbalanced_braces"
+upstream = "OperationAddress::parseParams throws InvalidSchema on unbalanced path template braces"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# Request, response, routed, and callback validators
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "validator.server_request"
+upstream = "ServerRequestValidator::validate(ServerRequestInterface $request): OperationAddress"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.request"
+upstream = "RequestValidator::validate(RequestInterface $request): OperationAddress"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.routed_server_request"
+upstream = "RoutedServerRequestValidator::validate(OperationAddress $addr, ServerRequestInterface $request)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.response"
+upstream = "ResponseValidator::validate(OperationAddress $addr, ResponseInterface $response) (exact status, NXX range, default, NoResponseCode)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.callback_request"
+upstream = "CallbackRequestValidator::validate(CallbackAddress $addr, RequestInterface $request) and NoCallback"
+status = "planned"
+core = false
+
+[[ability]]
+id = "validator.callback_response"
+upstream = "CallbackResponseValidator::validate(CallbackAddress $addr, ResponseInterface $response)"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# Parameters and serialization styles
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "param.path_validation"
+upstream = "PathValidator validates path parameters (operation overrides path level) and throws InvalidPath"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.path_styles"
+upstream = "SerializedParameter path styles: simple, label (explode true/false), matrix (explode true/false)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.query_validation"
+upstream = "QueryArgumentsValidator validates query parameters (required, optional, unknown ignored) and throws InvalidQueryArgs"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.query_styles"
+upstream = "SerializedParameter query styles: form (explode true/false), spaceDelimited, pipeDelimited, deepObject"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.header_validation"
+upstream = "HeadersValidator validates request and response headers case-insensitively and throws InvalidHeaders"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.cookie_validation"
+upstream = "CookiesValidator validates ServerRequest cookie params and Request Cookie header and throws InvalidCookies"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.type_coercion"
+upstream = "SerializedParameter scalar coercion for boolean (true/false/0/1), integer, and number"
+status = "planned"
+core = true
+
+[[ability]]
+id = "param.content_json"
+upstream = "SerializedParameter JSON content deserialization (ContentTypeMismatch on invalid JSON, InvalidSchema on invalid parameter definition)"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# Security schemes
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "security.or_and_composition"
+upstream = "SecurityValidator root fallback, operation override (including empty []), OR/AND composition, and InvalidSchema on missing scheme"
+status = "planned"
+core = true
+
+[[ability]]
+id = "security.http_basic_and_bearer"
+upstream = "SecurityValidator HTTP security schemes (basic, bearer, generic Authorization header)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "security.api_key"
+upstream = "SecurityValidator apiKey schemes in header, query, and cookie"
+status = "planned"
+core = true
+
+# ---------------------------------------------------------------------------
+# Request and response bodies
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "body.content_type_matching"
+upstream = "BodyValidator Content-Type requirement, parameter stripping, precedence (type/subtype > type/* > */*), empty content/schema skip"
+status = "planned"
+core = true
+
+[[ability]]
+id = "body.json"
+upstream = "UnipartValidator application/*json parsing (InvalidBody on invalid JSON) and schema validation"
+status = "planned"
+core = true
+
+[[ability]]
+id = "body.unipart_raw"
+upstream = "UnipartValidator non-JSON raw body string validation against schema"
+status = "planned"
+core = true
+
+[[ability]]
+id = "body.form_urlencoded"
+upstream = "FormUrlencodedValidator parses application/x-www-form-urlencoded body, deserializes properties, and validates object schema"
+status = "planned"
+core = true
+
+[[ability]]
+id = "body.multipart_plain"
+upstream = "MultipartValidator parses multipart/* body, JSON parts, encoding contentType defaults/wildcards/params, and encoding headers"
+status = "planned"
+core = true
+
+[[ability]]
+id = "body.multipart_parsed"
+upstream = "MultipartValidator validates ServerRequest parsed body merged with uploaded files"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# Schema keywords, formats, references, and errors
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "schema.nullable"
+upstream = "Nullable keyword (OpenAPI 3.0 nullable: true/false, empty schema default, OpenAPI 3.1 type array with null)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.type"
+upstream = "Type keyword (object, array, boolean, number, integer, string, null, OpenAPI 3.1 type arrays, TypeMismatch, InvalidSchema)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.numeric_bounds"
+upstream = "Minimum, Maximum, exclusiveMinimum, exclusiveMaximum, and MultipleOf keywords"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.string_constraints"
+upstream = "MinLength (UTF-8 character count), MaxLength, and Pattern keywords"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.array_constraints"
+upstream = "MinItems, MaxItems, UniqueItems, and Items keywords"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.object_constraints"
+upstream = "MinProperties, MaxProperties, Required, Properties, and AdditionalProperties (bool or schema) keywords"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.read_only_write_only"
+upstream = "Required keyword respects readOnly in request validation and writeOnly in response validation"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.enum"
+upstream = "Enum keyword strict value matching"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.composition"
+upstream = "AllOf, AnyOf (NotEnoughValidSchemas), OneOf (NotEnoughValidSchemas/TooManyValidSchemas), and Not keywords"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.formats"
+upstream = "FormatsContainer built-in formats (byte, date, date-time, email, hostname, uri, uuid, ipv4, ipv6, float, double) and custom format registration"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.breadcrumb_and_errors"
+upstream = "BreadCrumb error path chain, SchemaMismatch/KeywordMismatch/TypeMismatch/FormatMismatch/ContentTypeMismatch, and AddressValidationFailed::getVerboseMessage"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.refs"
+upstream = "Local JSON pointer #/... and bounded relative file $ref resolution with cycle and depth limits"
+status = "planned"
+core = true
+
+[[ability]]
+id = "schema.discriminator"
+upstream = "Discriminator keyword (stub no-op in upstream 0.24)"
+status = "planned"
+core = false
+
+# ---------------------------------------------------------------------------
+# Middleware
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "middleware.validation"
+upstream = "PSR15\\ValidationMiddleware and ValidationMiddlewareBuilder (validates request, runs handler, validates response, wraps failures)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "middleware.slim_adapter"
+upstream = "PSR15\\SlimAdapter double-pass middleware wrapper for PHP Slim"
+status = "planned"
+core = false

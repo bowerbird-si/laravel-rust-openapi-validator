@@ -1,0 +1,142 @@
+{
+  "group": "security",
+  "cases": [
+    {
+      "id": "security-http-bearer-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Security API\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\nsecurity:\n  - bearerAuth: []\npaths:\n  /profile:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/profile",
+          "headers": { "Authorization": "Bearer test-token-123" }
+        }
+      }
+    },
+    {
+      "id": "security-http-bearer-wrong-prefix",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Security API\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\nsecurity:\n  - bearerAuth: []\npaths:\n  /profile:\n    get:\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/profile",
+          "headers": { "Authorization": "Token test-token-123" }
+        }
+      }
+    },
+    {
+      "id": "security-http-basic-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Basic API\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    basicAuth:\n      type: http\n      scheme: basic\npaths:\n  /admin:\n    get:\n      security:\n        - basicAuth: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/admin",
+          "headers": { "Authorization": "Basic dGVzdDpzZWNyZXQ=" }
+        }
+      }
+    },
+    {
+      "id": "security-api-key-header-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: ApiKey Header\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    apiKeyHeader:\n      type: apiKey\n      in: header\n      name: X-Api-Key\npaths:\n  /data:\n    get:\n      security:\n        - apiKeyHeader: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/data",
+          "headers": { "X-Api-Key": "synthetic-key-001" }
+        }
+      }
+    },
+    {
+      "id": "security-api-key-query-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: ApiKey Query\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    apiKeyQuery:\n      type: apiKey\n      in: query\n      name: api_key\npaths:\n  /data:\n    get:\n      security:\n        - apiKeyQuery: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/data?api_key=synthetic-key-002"
+        }
+      }
+    },
+    {
+      "id": "security-api-key-cookie-valid",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: ApiKey Cookie\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    apiKeyCookie:\n      type: apiKey\n      in: cookie\n      name: session_token\npaths:\n  /data:\n    get:\n      security:\n        - apiKeyCookie: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/data",
+          "cookie_params": { "session_token": "synthetic-cookie-003" }
+        }
+      }
+    },
+    {
+      "id": "security-or-union-second-matches",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Security OR\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\n    apiKeyHeader:\n      type: apiKey\n      in: header\n      name: X-Api-Key\npaths:\n  /data:\n    get:\n      security:\n        - bearerAuth: []\n        - apiKeyHeader: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/data",
+          "headers": { "X-Api-Key": "synthetic-key-004" }
+        }
+      }
+    },
+    {
+      "id": "security-and-union-both-required-fails-when-partial",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Security AND\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\n    apiKeyHeader:\n      type: apiKey\n      in: header\n      name: X-Api-Key\npaths:\n  /data:\n    get:\n      security:\n        - bearerAuth: []\n          apiKeyHeader: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/data",
+          "headers": { "Authorization": "Bearer test-token-123" }
+        }
+      }
+    },
+    {
+      "id": "security-operation-empty-array-disables-global",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Security Override Empty\n  version: 1.0.0\ncomponents:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\nsecurity:\n  - bearerAuth: []\npaths:\n  /public:\n    get:\n      security: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/public"
+        }
+      }
+    },
+    {
+      "id": "security-undefined-scheme-invalid-schema",
+      "kind": "server_request",
+      "input": {
+        "spec": {
+          "yaml": "openapi: 3.0.2\ninfo:\n  title: Undefined Security Scheme\n  version: 1.0.0\npaths:\n  /secret:\n    get:\n      security:\n        - missingScheme: []\n      responses:\n        '200':\n          description: OK\n"
+        },
+        "request": {
+          "method": "GET",
+          "uri": "/secret"
+        }
+      }
+    }
+  ]
+}
