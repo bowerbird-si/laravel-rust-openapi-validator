@@ -110,7 +110,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-openapi-validator/b
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-23 tests · 137 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
+26 tests · 137 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

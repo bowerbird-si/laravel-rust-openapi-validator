@@ -442,9 +442,19 @@ fn validate_security_requirement(
         let result = match scheme_type {
             "http" => validate_http_security_scheme(addr, req, scheme_node.value),
             "apiKey" => validate_api_key_security_scheme(ctx, addr, req, scheme_node.value),
-            _ => Ok(()),
+            other => {
+                return Err(ValidationError::InvalidSchema {
+                    message: format!("Unsupported security scheme type '{other}' for scheme '{scheme_name}'"),
+                });
+            }
         };
         if let Err(err) = result {
+            if matches!(
+                err,
+                ValidationError::InvalidSchema { .. } | ValidationError::LimitExceeded { .. }
+            ) {
+                return Err(err);
+            }
             return Err(ValidationError::InvalidSecurity {
                 address: Box::new(addr.clone()),
                 scheme: Some(scheme_name.clone()),
@@ -481,14 +491,20 @@ fn validate_http_security_scheme(
                 });
             }
         }
-        Some(s) if s.eq_ignore_ascii_case("bearer") && !first_auth.starts_with("Bearer ") => {
-            return Err(ValidationError::InvalidSecurity {
-                address: Box::new(addr.clone()),
-                scheme: Some("bearer".to_owned()),
-                source: None,
+        Some(s) if s.eq_ignore_ascii_case("bearer") => {
+            if !first_auth.starts_with("Bearer ") {
+                return Err(ValidationError::InvalidSecurity {
+                    address: Box::new(addr.clone()),
+                    scheme: Some("bearer".to_owned()),
+                    source: None,
+                });
+            }
+        }
+        other => {
+            return Err(ValidationError::InvalidSchema {
+                message: format!("Unsupported HTTP security scheme '{}'", other.unwrap_or("")),
             });
         }
-        _ => {}
     }
 
     Ok(())
@@ -502,6 +518,11 @@ fn validate_api_key_security_scheme(
 ) -> Result<(), ValidationError> {
     let location = scheme.get("in").and_then(Value::as_str).unwrap_or("");
     let name = scheme.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.is_empty() {
+        return Err(ValidationError::InvalidSchema {
+            message: "apiKey security scheme must specify a non-empty 'name'".to_owned(),
+        });
+    }
 
     match location {
         "query" => {
@@ -527,14 +548,20 @@ fn validate_api_key_security_scheme(
                 });
             }
         }
-        "cookie" if !req.cookies().contains_key(name) => {
-            return Err(ValidationError::InvalidCookies {
-                address: Box::new(addr.clone()),
-                cookie: name.to_owned(),
-                kind: ParameterErrorKind::MissingRequired,
+        "cookie" => {
+            if !req.cookies().contains_key(name) {
+                return Err(ValidationError::InvalidCookies {
+                    address: Box::new(addr.clone()),
+                    cookie: name.to_owned(),
+                    kind: ParameterErrorKind::MissingRequired,
+                });
+            }
+        }
+        other => {
+            return Err(ValidationError::InvalidSchema {
+                message: format!("Unsupported apiKey security scheme location '{other}'"),
             });
         }
-        _ => {}
     }
 
     Ok(())
@@ -634,14 +661,17 @@ fn match_media_type_spec<'a>(
     specs: &BTreeMap<String, DocNodeRef<'a>>,
     media_type: &str,
 ) -> Option<DocNodeRef<'a>> {
-    let (main_type, _) = media_type.split_once('/')?;
+    let normalized = media_type.trim().to_ascii_lowercase();
+    let (main_type, sub_type) = normalized.split_once('/')?;
+    if main_type.is_empty() || sub_type.is_empty() {
+        return None;
+    }
     let wildcard = format!("{main_type}/*");
-    for candidate in [media_type, wildcard.as_str(), "*/*"] {
-        if let Some(&node) = specs.get(candidate) {
-            return Some(node);
-        }
-        // Fallback case-insensitive match per RFC 7231 media type tokens.
-        if let Some((_, &node)) = specs.iter().find(|(k, _)| k.eq_ignore_ascii_case(candidate)) {
+    for candidate in [normalized.as_str(), wildcard.as_str(), "*/*"] {
+        if let Some((_, &node)) = specs
+            .iter()
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case(candidate))
+        {
             return Some(node);
         }
     }

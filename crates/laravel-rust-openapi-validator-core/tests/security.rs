@@ -269,3 +269,112 @@ fn linear_time_regex_and_openapi_31_and_safe_byte_format() {
     assert!(v.validate(&json!("anything"), &json!(true)).is_ok());
     assert!(v.validate(&json!("anything"), &json!(false)).is_err());
 }
+
+#[test]
+fn fails_closed_on_unsupported_security_schemes() {
+    for yaml in [
+        "openapi: 3.0.2\ninfo:\n  title: T\n  version: 1.0\ncomponents:\n  securitySchemes:\n    oauth:\n      type: oauth2\npaths:\n  /x:\n    get:\n      security:\n        - oauth: []\n      responses:\n        '200':\n          description: OK\n",
+        "openapi: 3.0.2\ninfo:\n  title: T\n  version: 1.0\ncomponents:\n  securitySchemes:\n    digest:\n      type: http\n      scheme: digest\npaths:\n  /x:\n    get:\n      security:\n        - digest: []\n      responses:\n        '200':\n          description: OK\n",
+        "openapi: 3.0.2\ninfo:\n  title: T\n  version: 1.0\ncomponents:\n  securitySchemes:\n    badKey:\n      type: apiKey\n      in: body\n      name: k\npaths:\n  /x:\n    get:\n      security:\n        - badKey: []\n      responses:\n        '200':\n          description: OK\n",
+    ] {
+        let validator = ValidatorBuilder::new()
+            .from_yaml(yaml)
+            .build_server_request_validator()
+            .unwrap();
+        let req = HttpServerRequest::new("GET", "/x").header("Authorization", "Digest abc");
+        assert!(
+            matches!(
+                validator.validate(&req),
+                Err(ValidationError::InvalidSchema { .. })
+            ),
+            "unsupported security scheme must fail closed"
+        );
+    }
+}
+
+#[test]
+fn evaluates_oas31_ref_siblings_conjunctively_and_normalizes_media_type_casing() {
+    let yaml = "\
+openapi: 3.1.0
+info:
+  title: OAS 3.1 Siblings
+  version: 1.0.0
+components:
+  schemas:
+    NonEmptyString:
+      type: string
+      minLength: 1
+paths:
+  /items:
+    post:
+      requestBody:
+        content:
+          application/*:
+            schema:
+              type: object
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  $ref: '#/components/schemas/NonEmptyString'
+                  minLength: 4
+      responses:
+        '200':
+          description: OK
+";
+    let validator = ValidatorBuilder::new()
+        .from_yaml(yaml)
+        .build_server_request_validator()
+        .unwrap();
+
+    // Mixed-case `Application/JSON` must rank exact `application/json` ahead of `application/*`,
+    // and the OAS 3.1 `$ref` sibling `minLength: 4` must reject `"abc"`.
+    let short_req = HttpServerRequest::new("POST", "/items")
+        .header("Content-Type", "Application/JSON")
+        .body(r#"{"code":"abc"}"#);
+    assert!(matches!(
+        validator.validate(&short_req),
+        Err(ValidationError::InvalidBody { .. })
+    ));
+
+    let ok_req = HttpServerRequest::new("POST", "/items")
+        .header("Content-Type", "Application/JSON")
+        .body(r#"{"code":"abcd"}"#);
+    validator.validate(&ok_req).unwrap();
+}
+
+#[test]
+fn cache_keys_are_scoped_to_loader_limits_and_source_kind() {
+    use laravel_rust_openapi_validator_core::MemorySpecCache;
+    use std::sync::Arc;
+
+    let cache = Arc::new(MemorySpecCache::new());
+    let yaml = "openapi: 3.0.2\ninfo:\n  title: T\n  version: 1.0\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n";
+
+    // First build caches with permissive document limit.
+    let _ = ValidatorBuilder::new()
+        .from_yaml(yaml)
+        .with_cache(cache.clone(), None)
+        .override_cache_key("shared")
+        .with_limits(SecurityLimits::new().with_max_document_bytes(4096))
+        .build_server_request_validator()
+        .unwrap();
+
+    // Second build with tighter document limit must NOT reuse the cached spec to bypass the limit.
+    let err = ValidatorBuilder::new()
+        .from_yaml(yaml)
+        .with_cache(cache, None)
+        .override_cache_key("shared")
+        .with_limits(SecurityLimits::new().with_max_document_bytes(10))
+        .build_server_request_validator()
+        .expect_err("tighter limits must not reuse looser cached entry");
+    assert!(matches!(
+        err,
+        ValidationError::LimitExceeded {
+            limit: "max_document_bytes",
+            ..
+        }
+    ));
+}

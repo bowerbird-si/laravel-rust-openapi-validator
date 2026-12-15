@@ -272,7 +272,8 @@ impl SchemaValidator {
             });
         };
 
-        // Resolve `$ref` chain with cycle/depth protection.
+        // Resolve `$ref` chain with cycle/depth protection, then evaluate any OpenAPI 3.1 sibling
+        // keywords conjunctively alongside the referenced schema.
         if let Some(ref_str) = schema_obj.get("$ref").and_then(Value::as_str) {
             let Some(spec) = spec else {
                 return Err(SchemaError::InvalidSchema {
@@ -282,7 +283,7 @@ impl SchemaValidator {
             let target = spec
                 .resolve_ref_once(doc_id, ref_str)
                 .map_err(validation_to_schema_err)?;
-            return self.validate_node_inner(
+            self.validate_node_inner(
                 Some(spec),
                 target.doc_id,
                 data,
@@ -290,7 +291,10 @@ impl SchemaValidator {
                 breadcrumb,
                 depth + 1,
                 steps,
-            );
+            )?;
+            if schema_obj.len() == 1 {
+                return Ok(());
+            }
         }
 
         let res = self.validate_object_schema(spec, doc_id, data, schema_obj, breadcrumb, depth, steps);

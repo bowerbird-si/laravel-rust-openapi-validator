@@ -275,17 +275,30 @@ impl ValidatorBuilder {
     }
 
     fn derive_cache_key(&self, source: &SpecSource) -> Result<String, ValidationError> {
+        let scope = self.loader_cache_scope(source);
         if let Some(key) = &self.cache_key {
-            return Ok(key.clone());
+            return Ok(format!("{key}:{scope:016x}"));
         }
         match source {
-            SpecSource::Yaml(s) | SpecSource::Json(s) => {
-                Ok(format!("openapi_{:016x}", fnv1a_64(s.as_bytes())))
-            }
-            SpecSource::YamlFile(p) | SpecSource::JsonFile(p) => {
+            SpecSource::Yaml(s) => Ok(format!(
+                "openapi_yaml_{:016x}_{scope:016x}",
+                fnv1a_64(s.as_bytes())
+            )),
+            SpecSource::Json(s) => Ok(format!(
+                "openapi_json_{:016x}_{scope:016x}",
+                fnv1a_64(s.as_bytes())
+            )),
+            SpecSource::YamlFile(p) => {
                 let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
                 Ok(format!(
-                    "openapi_{:016x}",
+                    "openapi_yaml_file_{:016x}_{scope:016x}",
+                    fnv1a_64(canon.to_string_lossy().as_bytes())
+                ))
+            }
+            SpecSource::JsonFile(p) => {
+                let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+                Ok(format!(
+                    "openapi_json_file_{:016x}_{scope:016x}",
                     fnv1a_64(canon.to_string_lossy().as_bytes())
                 ))
             }
@@ -295,6 +308,37 @@ impl ValidatorBuilder {
                         .to_owned(),
             }),
         }
+    }
+
+    fn loader_cache_scope(&self, source: &SpecSource) -> u64 {
+        let kind_tag = match source {
+            SpecSource::Yaml(_) => "yaml",
+            SpecSource::YamlFile(_) => "yaml_file",
+            SpecSource::Json(_) => "json",
+            SpecSource::JsonFile(_) => "json_file",
+            SpecSource::Precreated(_) => "precreated",
+        };
+        let ref_root = self
+            .limits
+            .allowed_ref_root
+            .as_ref()
+            .map(|p| {
+                std::fs::canonicalize(p)
+                    .unwrap_or_else(|_| p.clone())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default();
+        let descriptor = format!(
+            "{kind_tag}|{}|{}|{}|{}|{}|{}|{ref_root}",
+            self.limits.max_document_bytes,
+            self.limits.max_document_nodes,
+            self.limits.max_yaml_alias_expansions,
+            self.limits.max_ref_depth,
+            self.limits.max_ref_files,
+            self.limits.max_json_depth,
+        );
+        fnv1a_64(descriptor.as_bytes())
     }
 
     fn load_spec(&self, source: &SpecSource) -> Result<OpenApiSpec, ValidationError> {

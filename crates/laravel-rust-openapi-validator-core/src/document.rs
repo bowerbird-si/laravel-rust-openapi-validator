@@ -101,17 +101,20 @@ impl OpenApiSpec {
     }
 
     fn from_file(path: &Path, format: FileFormat, limits: SecurityLimits) -> Result<Self, ValidationError> {
-        let canonical = fs::canonicalize(path).map_err(|e| ValidationError::Io {
-            message: format!("failed to open OpenAPI file '{}': {e}", path.display()),
+        let canonical = fs::canonicalize(path).map_err(|_| ValidationError::Io {
+            message: format!("failed to open OpenAPI file '{}'", redacted_filename(path)),
         })?;
         let allowed_root = match &limits.allowed_ref_root {
-            Some(r) => fs::canonicalize(r).map_err(|e| ValidationError::Io {
-                message: format!("failed to canonicalize allowed ref root '{}': {e}", r.display()),
+            Some(r) => fs::canonicalize(r).map_err(|_| ValidationError::Io {
+                message: "failed to canonicalize allowed reference root directory".to_owned(),
             })?,
             None => canonical
                 .parent()
                 .ok_or_else(|| ValidationError::Io {
-                    message: format!("OpenAPI file '{}' has no parent directory", path.display()),
+                    message: format!(
+                        "OpenAPI file '{}' has no parent directory",
+                        redacted_filename(path)
+                    ),
                 })?
                 .to_path_buf(),
         };
@@ -119,7 +122,7 @@ impl OpenApiSpec {
             return Err(ValidationError::InvalidSchema {
                 message: format!(
                     "OpenAPI file '{}' is outside the allowed reference directory",
-                    path.display()
+                    redacted_filename(path)
                 ),
             });
         }
@@ -417,8 +420,8 @@ impl RefStoreLoader {
         }
 
         let candidate = base_dir.join(rel_path);
-        let canonical = fs::canonicalize(&candidate).map_err(|e| ValidationError::Io {
-            message: format!("failed to resolve $ref file '{ref_str}': {e}"),
+        let canonical = fs::canonicalize(&candidate).map_err(|_| ValidationError::Io {
+            message: format!("failed to resolve $ref file '{ref_str}'"),
         })?;
         if !canonical.starts_with(allowed_root) {
             return Err(ValidationError::InvalidSchema {
@@ -473,22 +476,29 @@ fn has_uri_scheme(s: &str) -> bool {
         })
 }
 
+fn redacted_filename(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("<spec>")
+        .to_owned()
+}
+
 fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String, ValidationError> {
-    let meta = fs::metadata(path).map_err(|e| ValidationError::Io {
-        message: format!("failed to stat '{}': {e}", path.display()),
+    let label = redacted_filename(path);
+    let meta = fs::metadata(path).map_err(|_| ValidationError::Io {
+        message: format!("failed to stat OpenAPI file '{label}'"),
     })?;
     if meta.len() as usize > max_bytes {
         return Err(ValidationError::LimitExceeded {
             limit: "max_document_bytes",
             detail: format!(
-                "file '{}' size {} bytes exceeds limit of {max_bytes} bytes",
-                path.display(),
+                "file '{label}' size {} bytes exceeds limit of {max_bytes} bytes",
                 meta.len()
             ),
         });
     }
-    let bytes = fs::read(path).map_err(|e| ValidationError::Io {
-        message: format!("failed to read '{}': {e}", path.display()),
+    let bytes = fs::read(path).map_err(|_| ValidationError::Io {
+        message: format!("failed to read OpenAPI file '{label}'"),
     })?;
     if bytes.len() > max_bytes {
         return Err(ValidationError::LimitExceeded {
@@ -497,7 +507,7 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String, Validation
         });
     }
     String::from_utf8(bytes).map_err(|e| ValidationError::InvalidSchema {
-        message: format!("OpenAPI file '{}' is not valid UTF-8: {e}", path.display()),
+        message: format!("OpenAPI file '{label}' is not valid UTF-8: {e}"),
     })
 }
 
