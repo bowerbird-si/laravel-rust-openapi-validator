@@ -17,7 +17,7 @@ authors.workspace = true
 [dependencies]
 laravel-rust.workspace = true
 laravel-rust-openapi-builder.workspace = true
-laravel-rust-openapi-validator-core = { version = "0.1.0", path = "../laravel-rust-openapi-validator-core" }
+laravel-rust-openapi-validator-core = { version = "0.2.0", path = "../laravel-rust-openapi-validator-core" }
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
