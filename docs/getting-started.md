@@ -5,7 +5,7 @@ Install `laravel-rust-openapi-validator` and validate your first HTTP request an
 ## Prerequisites
 
 - Rust 1.99 or newer (edition 2024).
-- `laravel-rust` 0.4 when using the Laravel adapter crate (`laravel-rust-openapi-validator`). For framework-free projects, depend on `laravel-rust-openapi-validator-core` directly.
+- `laravel-rust` 0.5 when using the Laravel adapter crate (`laravel-rust-openapi-validator`). For framework-free projects, depend on `laravel-rust-openapi-validator-core` directly.
 
 ## Installation
 
@@ -13,14 +13,14 @@ Add the adapter crate to `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-openapi-validator = "0.2"
+laravel-rust-openapi-validator = "0.3"
 ```
 
 If you do not need Laravel middleware or test helpers, depend on the framework-free core crate instead:
 
 ```toml
 [dependencies]
-laravel-rust-openapi-validator-core = "0.2"
+laravel-rust-openapi-validator-core = "0.3"
 ```
 
 ## Quick start

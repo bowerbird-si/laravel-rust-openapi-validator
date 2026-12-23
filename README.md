@@ -1,7 +1,7 @@
 # laravel-rust-openapi-validator
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-openapi-validator/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-openapi-validator/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-openapi-validator?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-openapi-validator) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-openapi-validator?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-openapi-validator) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20137%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-openapi-validator/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-openapi-validator/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-openapi-validator?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-openapi-validator) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-openapi-validator?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-openapi-validator) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20137%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Rust port of [`league/openapi-psr7-validator`](https://github.com/thephpleague/openapi-psr7-validator): OpenAPI 3.0 and core 3.1 HTTP request and response validation.
@@ -15,7 +15,7 @@ that PHP itself generates.
 
 ```toml
 [dependencies]
-laravel-rust-openapi-validator = "0.2"
+laravel-rust-openapi-validator = "0.3"
 ```
 
 ```rust
@@ -105,7 +105,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-openapi-validator/b
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-openapi-validator` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
+| `laravel-rust-openapi-validator` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
 | `laravel-rust-openapi-validator-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 
