@@ -15,7 +15,7 @@ that PHP itself generates.
 
 ```toml
 [dependencies]
-laravel-rust-openapi-validator = "0.3"
+laravel-rust-openapi-validator = "0.4"
 ```
 
 ```rust
@@ -105,7 +105,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-openapi-validator/b
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-openapi-validator` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
+| `laravel-rust-openapi-validator` | `laravel-rust` 0.7 | 0.7.0 | 0.7.0 | 1.99 |
 | `laravel-rust-openapi-validator-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 

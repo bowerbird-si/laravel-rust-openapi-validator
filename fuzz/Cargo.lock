@@ -263,9 +263,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-json-schema-core"
-version = "0.1.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c8f22d86d2080eeb35a3b5ce49b9d854ceb4569806bbf72f4313e71a13e4f81"
+checksum = "09a54e29e9f50a48cf5567ad6aef995e413d4232426ed2544c42b9430617879e"
 dependencies = [
  "base64",
  "idna",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-openapi-validator-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "laravel-rust-json-schema-core",
@@ -299,9 +299,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-uri-core"
-version = "0.1.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae7e10e231063582008c5bb45d74d3de0bb5693b866a2133a976db546e99fd02"
+checksum = "5187c4d9012266e3cfd943e6fc6844c633a0effad315a6065fb3abe39f0df477"
 dependencies = [
  "base64",
  "idna",

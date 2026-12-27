@@ -6,6 +6,35 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+Requires `laravel-rust` 0.7 (was 0.5) and `laravel-rust-openapi-builder` 0.4 (was 0.3). `laravel-rust-openapi-validator-core` uses `laravel-rust-json-schema-core` and `laravel-rust-uri-core` 0.4 (was 0.1).
+
+### Changed
+
+- **Breaking:** requires `laravel-rust` 0.7 (was 0.5) and `laravel-rust-openapi-builder` 0.4 (was 0.3).
+- **Breaking:** `laravel-rust-openapi-validator-core` uses `laravel-rust-json-schema-core` and `laravel-rust-uri-core` 0.4 (was 0.1). The source of neither crate changed in between.
+
+### Migration from 0.3
+Update your dependencies in `Cargo.toml`.
+Before:
+
+```toml
+[dependencies]
+laravel-rust = "0.5"
+laravel-rust-openapi-validator = "0.3"
+```
+
+After:
+
+```toml
+[dependencies]
+laravel-rust = "0.7"
+laravel-rust-openapi-validator = "0.4"
+```
+
+If you use only `laravel-rust-openapi-validator-core`, update it to `"0.4"`. The core crate remains independent of Laravel.
+
 ## [0.3.0] - 2026-12-23
 
 Requires `laravel-rust` 0.5 (was 0.4) and `laravel-rust-openapi-builder` 0.3 (was 0.2).
